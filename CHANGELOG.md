@@ -8,6 +8,9 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ## [Unreleased]
 
+### Added
+- Thinking sound: a short clip played while the agent works out its reply, stopping as soon as it speaks. `ThinkingSound` enum (`keyboard_typing`, `realistic_office`, `busy_call_center`, `none`) and `thinking_sound` / `thinking_sound_volume` (a 0.0-1.0 gain, checked client-side by `unpod.agents.check_thinking_volume`) on `client.agents.voice.create`, `client.agents.update`, `client.agent.voice.create` and `client.pipes.create`; readable back on `Agent`, `AgentVoice` and `Pipe`. Off unless named. Needs supervoice with the thinking-sound fields.
+
 ## [0.7.0] - 2026-11-19
 
 ### Added

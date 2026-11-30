@@ -57,6 +57,27 @@ class BackgroundSound(StrEnum):
     none = "none"
 
 
+class ThinkingSound(StrEnum):
+    """A short clip played while the agent works out its reply.
+
+    Starts when the caller's turn reaches the agent's brain and stops the
+    moment the agent starts speaking (a spoken filler counts), so it covers
+    the silence of a slow reply. One clip per turn, picked at random from the
+    preset, played once. Layered OVER the ambience, never instead of it, and
+    independent of it: a thinking sound with no ambience is a valid choice.
+
+    Off by default: an agent that names none plays nothing. ``none`` is the
+    explicit off value (use it to switch a set preset off again). A
+    ``StrEnum``, so the plain strings keep working; the server refuses any
+    other name.
+    """
+
+    keyboard_typing = "keyboard_typing"
+    realistic_office = "realistic_office"
+    busy_call_center = "busy_call_center"
+    none = "none"
+
+
 class NoiseCancellation(StrEnum):
     """Which inbound noise canceller runs on this agent's calls.
 
@@ -107,6 +128,24 @@ def check_background_volume(value: float | None) -> float | None:
     if not VOLUME_MIN <= level <= VOLUME_MAX:
         raise ValueError(
             f"background_sound_volume must be between {VOLUME_MIN} and "
+            f"{VOLUME_MAX} (a gain, not a percentage); got {value!r}"
+        )
+    return level
+
+
+def check_thinking_volume(value: float | None) -> float | None:
+    """*value* if it is a usable thinking-sound level, else raise.
+
+    Same 0.0-1.0 gain as the ambience level. ``None`` means the platform's
+    default level (which plays the clip clearly over the default ambience),
+    not silence.
+    """
+    if value is None:
+        return None
+    level = float(value)
+    if not VOLUME_MIN <= level <= VOLUME_MAX:
+        raise ValueError(
+            f"thinking_sound_volume must be between {VOLUME_MIN} and "
             f"{VOLUME_MAX} (a gain, not a percentage); got {value!r}"
         )
     return level
@@ -307,6 +346,11 @@ class AgentVoice(BaseModel):
     background_sound: str | None = None
     background_sound_enabled: bool = True
     background_sound_volume: float | None = None
+    #: Clip played while the agent thinks (:class:`ThinkingSound`). None means
+    #: no thinking sound; ``thinking_sound_volume`` of None means the
+    #: platform's default level.
+    thinking_sound: str | None = None
+    thinking_sound_volume: float | None = None
     tools: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -323,6 +367,8 @@ class Agent(BaseModel):
     background_sound: str | None = None
     background_sound_enabled: bool = True
     background_sound_volume: float | None = None
+    thinking_sound: str | None = None
+    thinking_sound_volume: float | None = None
     #: Which inbound noise canceller this agent's calls run. ``None`` means the
     #: deployment's own default, not "no cancellation".
     noise_cancellation: str | None = None
@@ -355,6 +401,8 @@ class AgentVoiceResource:
         background_sound: BackgroundSound | str | None = None,
         background_sound_enabled: bool | None = None,
         background_sound_volume: float | None = None,
+        thinking_sound: ThinkingSound | str | None = None,
+        thinking_sound_volume: float | None = None,
         noise_cancellation: NoiseCancellation | str | None = None,
         tools: ToolsConfig | dict[str, Any] | None = None,
     ) -> AgentVoice:
@@ -378,6 +426,12 @@ class AgentVoiceResource:
         ambience off keeps the chosen room, so turning it back on needs no
         second decision, and a volume of 0.0 is a SILENT bed rather than the
         off switch.
+
+        ``thinking_sound`` plays a short clip while the agent works out its
+        reply (:class:`ThinkingSound`), stopping as soon as it speaks.
+        Omitted means none. ``thinking_sound_volume`` is its gain, 0.0-1.0,
+        defaulting to the platform's level, which sits clearly above the
+        default ambience.
         """
         body: dict[str, Any] = {
             "agent_id": agent_id,
@@ -401,6 +455,8 @@ class AgentVoiceResource:
                 "background_sound_volume",
                 check_background_volume(background_sound_volume),
             ),
+            ("thinking_sound", thinking_sound),
+            ("thinking_sound_volume", check_thinking_volume(thinking_sound_volume)),
             ("noise_cancellation", noise_cancellation),
             ("tools", _tools_body(tools)),
         ):
@@ -616,6 +672,8 @@ class AgentsNamespace:
         background_sound: BackgroundSound | str | None = None,
         background_sound_enabled: bool | None = None,
         background_sound_volume: float | None = None,
+        thinking_sound: ThinkingSound | str | None = None,
+        thinking_sound_volume: float | None = None,
         noise_cancellation: NoiseCancellation | str | None = None,
         cache_mode: str | None = None,
         first_speaker: str | None = None,
@@ -644,6 +702,10 @@ class AgentsNamespace:
         the platform default once set — write the level you want. ``0.0`` is a
         silent bed, not the off switch; that is
         ``background_sound_enabled=False``, which keeps the chosen room.
+
+        ``thinking_sound`` / ``thinking_sound_volume`` work the same way:
+        omitted means unchanged. Pass ``ThinkingSound.none`` to switch a
+        thinking sound off.
 
         ``cache_mode`` turns the response cache on for THIS agent only —
         ``"active"`` serves cached replies, ``"shadow"`` measures without
@@ -685,6 +747,8 @@ class AgentsNamespace:
                 "background_sound_volume",
                 check_background_volume(background_sound_volume),
             ),
+            ("thinking_sound", thinking_sound),
+            ("thinking_sound_volume", check_thinking_volume(thinking_sound_volume)),
             ("noise_cancellation", noise_cancellation),
             ("cache_mode", cache_mode),
             ("first_speaker", first_speaker),
@@ -743,6 +807,8 @@ __all__ = [
     "Agent",
     "NoiseCancellation",
     "BackgroundSound",
+    "ThinkingSound",
+    "check_thinking_volume",
     "AgentNumbersResource",
     "AgentToolsResource",
     "AgentVoice",

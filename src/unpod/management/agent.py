@@ -6,7 +6,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from unpod.agents import BackgroundSound, NoiseCancellation, check_background_volume
+from unpod.agents import (
+    BackgroundSound,
+    NoiseCancellation,
+    ThinkingSound,
+    check_background_volume,
+    check_thinking_volume,
+)
 from unpod.management._http import AsyncHTTPClient, unwrap_data
 from unpod.models import Pipe
 
@@ -47,6 +53,8 @@ class VoiceAgentResource:
         background_sound_enabled: bool | None = None,
         background_sound_volume: float | None = None,
         noise_cancellation: NoiseCancellation | str | None = None,
+        thinking_sound: ThinkingSound | str | None = None,
+        thinking_sound_volume: float | None = None,
     ) -> Pipe:
         """Create a voice agent from exactly one brain source.
 
@@ -64,6 +72,11 @@ class VoiceAgentResource:
         silence), and ``background_sound_enabled=False`` switches the bed off
         while keeping the chosen room. All three apply for the whole call — the
         agent cannot change them mid-conversation, by design.
+
+        ``thinking_sound`` plays a short clip while the agent works out its
+        reply (:class:`~unpod.agents.ThinkingSound`), stopping as soon as it
+        speaks; omitted means none. ``thinking_sound_volume`` is its gain
+        (0.0-1.0; omitted means the platform's own level).
         """
         sources: dict[str, Any] = {
             "agent_id": agent_id,
@@ -106,6 +119,11 @@ class VoiceAgentResource:
         # is NOT what "none" means.
         if noise_cancellation is not None:
             body["noise_cancellation"] = str(noise_cancellation)
+        # Thinking sound, same only-when-named rule. Omitted means none.
+        if thinking_sound is not None:
+            body["thinking_sound"] = str(thinking_sound)
+        if thinking_sound_volume is not None:
+            body["thinking_sound_volume"] = check_thinking_volume(thinking_sound_volume)
         if agent_id is not None:
             body["agent_id"] = agent_id
         elif agent_endpoint is not None:
