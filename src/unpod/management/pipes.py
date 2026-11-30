@@ -5,7 +5,13 @@ from __future__ import annotations
 import warnings
 from typing import Any
 
-from unpod.agents import BackgroundSound, NoiseCancellation, check_background_volume
+from unpod.agents import (
+    BackgroundSound,
+    NoiseCancellation,
+    ThinkingSound,
+    check_background_volume,
+    check_thinking_volume,
+)
 from unpod.management._http import AsyncHTTPClient, unwrap_data
 from unpod.models import Pipe
 
@@ -43,6 +49,8 @@ class PipesResource:
         background_sound_enabled: bool | None = None,
         background_sound_volume: float | None = None,
         noise_cancellation: NoiseCancellation | str | None = None,
+        thinking_sound: ThinkingSound | str | None = None,
+        thinking_sound_volume: float | None = None,
     ) -> Pipe:
         """Create an agent row through the deprecated pipe route.
 
@@ -75,6 +83,10 @@ class PipesResource:
             )
         if noise_cancellation is not None:
             body["noise_cancellation"] = str(noise_cancellation)
+        if thinking_sound is not None:
+            body["thinking_sound"] = str(thinking_sound)
+        if thinking_sound_volume is not None:
+            body["thinking_sound_volume"] = check_thinking_volume(thinking_sound_volume)
         resp = unwrap_data(
             await self._http.post("/api/v2/platform/speech/v1/pipes", json=body)
         )

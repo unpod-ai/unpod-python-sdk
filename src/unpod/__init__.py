@@ -8,6 +8,7 @@ from unpod.agents import (
     Playbook,
     Prompt,
     Runner,
+    ThinkingSound,
 )
 from unpod.client import AsyncClient, Client
 from unpod.connectivity.call_context import CallContext
@@ -20,6 +21,7 @@ from unpod.management.flows import FlowValidationError
 __all__ = [
     "AgentRunner",
     "BackgroundSound",
+    "ThinkingSound",
     "NoiseCancellation",
     "AsyncClient",
     "Auth",

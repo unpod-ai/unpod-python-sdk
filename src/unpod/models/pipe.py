@@ -36,6 +36,10 @@ class Pipe(BaseModel):
     background_sound: str | None = None
     background_sound_enabled: bool = True
     background_sound_volume: float | None = None
+    #: Clip played while the agent thinks (``unpod.ThinkingSound``). None means
+    #: no thinking sound; a volume of None means the platform's default level.
+    thinking_sound: str | None = None
+    thinking_sound_volume: float | None = None
     #: Inbound noise canceller for this agent. ``None`` means the deployment's
     #: own default, not "no cancellation".
     noise_cancellation: str | None = None
@@ -64,6 +68,9 @@ class PipeCreate(BaseModel):
     background_sound_enabled: bool | None = None
     background_sound_volume: float | None = None
     noise_cancellation: str | None = None
+    #: Thinking sound; see :class:`Pipe`.
+    thinking_sound: str | None = None
+    thinking_sound_volume: float | None = None
 
 
 class PipeUpdate(BaseModel):
@@ -79,3 +86,6 @@ class PipeUpdate(BaseModel):
     max_call_duration_s: int | None = None
     #: None leaves the tag alone; an EMPTY STRING detaches the dictionary.
     domain: str | None = None
+    #: None leaves it unchanged; ``"none"`` switches the thinking sound off.
+    thinking_sound: str | None = None
+    thinking_sound_volume: float | None = None

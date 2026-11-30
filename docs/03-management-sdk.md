@@ -578,6 +578,62 @@ Requires supervoice with the ambience-volume field. Against an older
 deployment, `/v1/agent/voice` answers **422** for these keys and
 `/v1/pipes` PATCH ignores them silently.
 
+## Thinking sound — what the caller hears while the agent thinks
+
+A short clip that fills the silence between the caller finishing and the agent
+replying. It starts when the caller's turn reaches the agent's brain and stops
+the moment the agent starts speaking (a filler like "one moment" counts as
+speaking, so the clip stops under it too). One clip per turn, picked at random
+from the preset, played once. It is mixed **over** the background sound, never
+instead of it, and works with no background sound at all.
+
+| Argument | Says | Unset means |
+|---|---|---|
+| `thinking_sound` | WHICH clip — see the keywords below | **no thinking sound** (it is opt-in) |
+| `thinking_sound_volume` | HOW LOUD — a **gain** in `0.0`–`1.0`, not a percentage | the platform's own level (currently `0.6`, which sits clearly above the default ambience) |
+
+Keywords (`ThinkingSound` enum, or the plain string):
+
+| Keyword | Sounds like |
+|---|---|
+| `keyboard_typing` | someone typing on a keyboard |
+| `realistic_office` | a short burst of office activity |
+| `busy_call_center` | a short burst of call-centre chatter |
+| `none` | no thinking sound (use it to switch a set one off) |
+
+```python
+from unpod import Client, Prompt, ThinkingSound
+
+client = Client()
+
+client.agents.voice.create(
+    "gamestop-support",
+    brain=Prompt("You are…"),
+    voice_profile="hindi-female-warm-hd",
+    thinking_sound=ThinkingSound.keyboard_typing,
+    thinking_sound_volume=0.6,
+)
+
+# Level alone; the preset is untouched.
+client.agents.update("gamestop-support", thinking_sound_volume=0.8)
+
+# Switch it off.
+client.agents.update("gamestop-support", thinking_sound=ThinkingSound.none)
+```
+
+There is no separate on/off switch: the preset is the switch, and `none` is
+off. Every clip is levelled to the same reference loudness, so one volume
+number sounds about equally loud whichever preset is picked. A level outside
+the range raises `ValueError` at the call site. The same create and update
+surfaces as the background sound take both arguments
+(`client.agents.voice.create`, `client.agents.update`,
+`client.agent.voice.create`, the deprecated `client.pipes.create` /
+`client.pipes.update`).
+
+Requires supervoice with the thinking-sound fields. Against an older
+deployment, `/v1/agent/voice` answers **422** for these keys and the other
+routes ignore them silently.
+
 ## Pipes
 
 A Pipe binds a voice profile to an `agent_id`. The real signature
