@@ -6,7 +6,8 @@ text, transfer, send DTMF, record. These are NOT the AI-agent calls at
 
 Words used here:
 
-- call: one conversation (``call_id``), at most two participants
+- call: one conversation (``call_id``); two participants, or more when rooms
+  are on for your org (the call then moves into a room, see ``rooms.py``)
 - leg: one participant's phone connection in a call (``leg_id``)
 - ``from_``: caller ID, must be one of your org's numbers
 - ``to``: an E.164 number or a SIP URI
@@ -82,6 +83,18 @@ CALL_API_PATHS: dict[str, str] = {
     "get_did_inbound": "/sbc/v1/dids/{number}/inbound",
     "set_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
     "get_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
+    "create_room": "/sbc/v1/rooms",
+    "list_rooms": "/sbc/v1/rooms",
+    "get_room": "/sbc/v1/rooms/{room_id}",
+    "end_room": "/sbc/v1/rooms/{room_id}",
+    "add_member": "/sbc/v1/rooms/{room_id}/members",
+    "remove_member": "/sbc/v1/rooms/{room_id}/members/{member_id}",
+    "mute_member": "/sbc/v1/rooms/{room_id}/members/{member_id}/mute",
+    "hold_member": "/sbc/v1/rooms/{room_id}/members/{member_id}/hold",
+    "set_member_role": "/sbc/v1/rooms/{room_id}/members/{member_id}/role",
+    "create_room_token": "/sbc/v1/rooms/{room_id}/tokens",
+    "start_room_recording": "/sbc/v1/rooms/{room_id}/recording",
+    "stop_room_recording": "/sbc/v1/rooms/{room_id}/recording",
     "get_webhook_secret": "/sbc/webhook-secret",
     "reveal_webhook_secret": "/sbc/webhook-secret/reveal",
     "rotate_webhook_secret": "/sbc/webhook-secret/rotate",
@@ -196,7 +209,7 @@ class Leg(BaseModel):
 
 
 class TelephonyCall(BaseModel):
-    """A call you control, with up to two legs (participants)."""
+    """A call you control and its legs (participants): two, or more in a room."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -643,8 +656,12 @@ class CallsResource:
     ) -> Leg:
         """Dial a second person into the call; they are bridged when they answer.
 
-        Takes the same options as :meth:`create`. A call holds at most two
-        participants; a third raises :class:`TelephonyAPIError` 409.
+        Takes the same options as :meth:`create`. A call holds two participants;
+        a third raises :class:`TelephonyAPIError` 409 ``participant_limit``,
+        unless rooms are on for your org: then more participants are dialled
+        (up to the room size) and, once a second one answers, the call and its
+        participants move into a room where everyone hears everyone. A call
+        with a stream running keeps the 409.
 
         Optional kwargs are sent only when set:
 
@@ -854,9 +871,12 @@ class CallsResource:
         return data.get("leg_id", "") if isinstance(data, dict) else ""
 
     async def mute(self, call_id: str, leg: Literal["caller", "callee"]) -> None:
-        """Stop sending ``leg``'s audio to the other side.
+        """Mute ``leg``: it still hears everyone, nobody hears it (the other
+        party, a stream bot, added participants, the recording). The leg keeps
+        sending silence, so the far end sees no RTP gap. Lasts through hold and
+        a warm transfer until :meth:`unmute`.
 
-        ``409`` until the call's media is up (answered and negotiated).
+        ``409`` until the call is answered.
         """
         if leg not in ("caller", "callee"):
             raise ValueError('leg must be "caller" or "callee"')
