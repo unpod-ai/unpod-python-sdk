@@ -313,5 +313,11 @@ class _SyncTelephonyNamespace:
         self.inbound = _SyncResource(async_ns.inbound)
         self.webhook_secret = _SyncResource(async_ns.webhook_secret)
 
+    def attach(self, *args: Any, **kwargs: Any) -> Any:
+        return _run_blocking(self._async.attach(*args, **kwargs))
+
+    def detach(self, *args: Any, **kwargs: Any) -> Any:
+        return _run_blocking(self._async.detach(*args, **kwargs))
+
     def overview(self) -> Any:
         return _run_blocking(self._async.overview())

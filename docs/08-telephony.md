@@ -136,45 +136,66 @@ numbers never appear.
 
 ### Attach
 
+One method attaches every kind of number: `client.telephony.attach(numbers, type=...)`.
+
 ```python
-result = client.telephony.numbers.attach("+919876543210", agent_id="sales-agent")
+result = client.telephony.attach("+919876543210", "agent", agent_id="paradise")
 for r in result.numbers:
-    print(r.number, r.ok, r.connection_state, r.error)
+    print(r.number, r.ok, r.kind, r.connection_state, r.error)
 ```
 
-`attach` takes one number or a list. It is **partial-success**: check `ok` and
-`error` on every item of `result.numbers`, because one number can fail while
-another succeeds.
+`type` says what answers the numbers:
 
-`attach_type` picks who answers the number:
-
-| `attach_type` | Calls go to | Also pass |
+| `type` | Calls go to | Also pass |
 |---|---|---|
-| `"agent"` (default) | Your AI agent | `agent_id` |
-| `"pipeline"` | A speech pipe | `pipe_id` (required) |
-| `"human_call"` | Nobody automatically: your app drives the call with [call control](#call-control-preview) and the [inbound config](#inbound-calls-preview) | Do **not** pass `agent_id` |
-| `"application"` | The answer and hangup URLs of an [application](#applications) | `application_id` (required). Do **not** pass `agent_id` |
+| `"agent"` | Your **supervoice agent** (what `client.agents` creates) | `agent_id` |
+| `"pilot"` | A **dashboard (Pilot) agent** | `agent_id` |
+| `"application"` | The answer and hangup URLs of an [application](#applications) | `application_id` |
+| `"human_call"` | Nobody automatically: your app drives the call with [call control](#call-control-preview) and the [inbound config](#inbound-calls-preview) | nothing else |
 
 ```python
-# A number your own app answers, with no AI agent
-client.telephony.numbers.attach("+919876543210", attach_type="human_call")
+# many numbers, one target, one request
+client.telephony.attach(["+919876543210", "+919876543211"], "agent", agent_id="paradise")
 
-# A number whose calls use an application's URLs (naming application_id is enough)
-client.telephony.numbers.attach("+919876543210", application_id=app.id)
+# a number whose calls use an application's URLs
+client.telephony.attach("+919876543210", "application", application_id=app.id)
+
+# a number your own app answers, with no AI agent
+client.telephony.attach("+919876543210", "human_call")
 ```
 
-Each item in `result.numbers` also carries `kind` (what the number was attached
-as) and `application_id`. A bad combination, such as `application_id` with
-`agent_id`, raises `ValueError` before any request is sent.
+- `numbers` is one E.164 number or a list. All numbers in a call get the same target; for
+  different targets make one call per target.
+- It is **partial-success**: check `ok` and `error` on every item of `result.numbers`, because
+  one number can fail while another succeeds. Each item also carries `kind` (what the number was
+  attached as) and `application_id`.
+- Optional: `channels_count` (concurrent channels per number, at least 1), `product_id` (stamps
+  billing and call records; leave it out for the server's default), `bridge_slug`, `region`.
+- A mistake (an unknown `type`, a missing or surplus `agent_id` or `application_id`, blank
+  numbers) raises `ValueError` before any request is sent. A request the server refuses raises
+  `httpx.HTTPStatusError`; the reason is in `e.response.text`.
+- `"pipeline"` is accepted as another name for `"agent"` (the backend's word for a supervoice agent).
+
+**Moving from the old methods.** These still work and now warn (`DeprecationWarning`), and will be
+removed in a later release:
+
+| Old | New |
+|---|---|
+| `client.telephony.numbers.attach(n, agent_id=...)` | `client.telephony.attach(n, "pilot", agent_id=...)` (its `agent_id` was always a dashboard agent) |
+| `client.telephony.numbers.attach(n, attach_type="pipeline", pipe_id=...)` | `client.telephony.attach(n, "agent", agent_id=...)` |
+| `client.telephony.numbers.attach(n, attach_type="human_call")` | `client.telephony.attach(n, "human_call")` |
+| `client.telephony.numbers.attach(n, application_id=...)` | `client.telephony.attach(n, "application", application_id=...)` |
+| `client.numbers.attach(number_id, agent_id)` and `client.agents.numbers.attach(agent_id, number)` | `client.telephony.attach(number, "agent", agent_id=...)` |
+| `client.telephony.numbers.detach`, `client.numbers.detach`, `client.agents.numbers.detach` | `client.telephony.detach(numbers)` |
 
 ### Detach
 
 ```python
-result = client.telephony.numbers.detach("+919876543210")
+result = client.telephony.detach("+919876543210")        # or a list of numbers
 ```
 
-The number is released, not deleted, so you can attach it again later. Also
-partial-success.
+Detach works whatever the number was attached to. The number is released, not deleted, so you
+can attach it again later. Also partial-success.
 
 ### Applications
 
@@ -206,7 +227,7 @@ apps.delete(app.id)                         # its numbers are disconnected first
   attached to. It is partial-success: read `ok` and `result` on every item.
   `queued` means the number is connected and the update to the call platform is
   retried automatically. To attach a new number and connect it in one step, use
-  `numbers.attach(..., application_id=...)` above.
+  `client.telephony.attach(..., "application", application_id=...)` above.
 - A number belongs to one application at a time. Connecting it to another one
   moves it.
 - Names are unique in your organization, ignoring case. URLs must be `http` or
@@ -231,14 +252,60 @@ hood they call `/api/v2/platform/telephony/applications/`.
 whether a number is ready. A number whose `connection_state` is `NOT_LINKED`
 cannot place calls yet.
 
+## Start a call
+
+One method starts every kind of call: `client.telephony.calls.create(from_, to, type=...)`.
+`type` says which kind, and which path the request takes.
+
+| `type` | What starts | Path | Returns |
+|---|---|---|---|
+| `"agent"` | An **agent call**: Unpod dials `to` and your supervoice agent talks. The agent's `dispatch_mode` picks LiveKit or the SBC. Pass `agent_id` (or `pipe_id`). | The agent route (`/speech/v1/calls`) | `Call` (queued: read `status` and `call_id`) |
+| `"human"` | A call **your own app controls**, with no agent: it dials `to` through the SBC call API and your app drives it with [call control](#call-control-preview). | The SBC call API (`/sbc/v1/calls`) | `TelephonyCall` (`state="initiated"`) |
+
+```python
+# An agent call. from_ is optional: Unpod picks one of your numbers.
+call = client.telephony.calls.create(
+    "+918069760249", "+918847348129",
+    type="agent", agent_id="paradise", instructions="Keep it short.",
+)
+print(call.call_id, call.status)
+
+# A human call: your app controls it
+leg = client.telephony.calls.create(
+    "+918069760249", "+918847348129",
+    type="human", answer_url="https://example.com/answer",
+)
+```
+
+- `to` is always required. A human call also needs `from_`, one of your org's numbers.
+- Agent arguments: `agent_id`, `pipe_id`, `instructions`, `data`. They belong to `type="agent"` only.
+  Every other argument (`answer_url`, `record`, `ring_timeout`, `idempotency_key`, ...) belongs to
+  `type="human"` only.
+- A contradiction raises `ValueError` before any request is sent: `type="agent"` with no
+  `agent_id`, `type="human"` with an agent argument, an unknown `type`, or an agent call with
+  human-call options. The message names what does not belong.
+- Both kinds raise `TelephonyAPIError` when the server refuses; branch on its `code`.
+- Only a human call takes an `idempotency_key` (see [Safe retries](#safe-retries)). An agent call
+  retried after a timeout can dial twice.
+- A human call needs the call API switched on for your org. An agent call does not.
+- `type` is optional only so existing code keeps working: left out, an `agent_id` or `pipe_id`
+  makes an agent call and anything else a human call. Pass it in new code. `"human_call"` is
+  accepted as another name for `"human"`.
+
+**Moving from the old method.** `client.calls.create(...)` still works unchanged and now warns
+(`DeprecationWarning`); it will be removed in a later release. Use
+`client.telephony.calls.create(from_, to, type="agent", agent_id=...)`. The numbers are named `from_`
+and `to` instead of `from_number` and `to_number`, and `user_number` is gone: pass `to`.
+
 ## Call control (preview)
 
 > **Preview, off by default.** Ask the Unpod team to switch on the call API for
 > your org. Until then every call-control request fails with
 > `TelephonyAPIError` status 403, code `call_api_disabled`.
 
-`client.telephony.calls` are phone calls you control yourself. They are **not**
-`client.calls` — those are calls handled by an AI agent.
+`client.telephony.calls` also controls the phone calls you run yourself (`type="human"`, above).
+Agent calls start with the same `create` (`type="agent"`); the controls below (`add_participant`,
+`transfer`, `hold`, ...) act on a human call.
 
 ### Words used here
 
@@ -483,7 +550,7 @@ except TelephonyAPIError as e:
         ...
 
 try:
-    await client.telephony.numbers.attach("+919876543210", agent_id="sales-agent")
+    await client.telephony.attach("+919876543210", "agent", agent_id="paradise")
 except httpx.HTTPStatusError as e:
     print(e.response.status_code, e.response.text)
 ```
@@ -523,7 +590,7 @@ FastAPI handlers): it raises `RuntimeError`. Use `AsyncClient` there.
 `client.telephony.trunks` (`list`, `create`, `get`, `delete`,
 `attach_numbers`, `detach_numbers`) is for bringing **your own SIP carrier**.
 It is beta and not needed for Unpod numbers: to wire a number to an agent use
-`numbers.attach`. Trunk methods take numeric `number_ids`, not E.164 numbers.
+`client.telephony.attach`. Trunk methods take numeric `number_ids`, not E.164 numbers.
 
 ## Troubleshooting
 
@@ -555,8 +622,9 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 |---|---|
 | `overview()` | `list[NumberOverview]` |
 | `numbers.list()` | `list[Number]` |
-| `numbers.attach(numbers, *, agent_id=, attach_type=, pipe_id=, application_id=, bridge_slug=, region=)` | `AgentAttachResult` |
-| `numbers.detach(numbers)` | `AgentDetachResult` |
+| `attach(numbers, type, *, agent_id=, application_id=, channels_count=, product_id=, bridge_slug=, region=)` | `AgentAttachResult` |
+| `detach(numbers)` | `AgentDetachResult` |
+| `numbers.attach(...)` / `numbers.detach(...)` *(deprecated)* | `AgentAttachResult` / `AgentDetachResult` |
 | `applications.create(name, *, answer_url=, answer_method=, hangup_url=, hangup_method=, fallback_answer_url=, fallback_method=, is_default_number_app=, is_default_endpoint_app=, is_public_uri=, subaccount=)` | `Application` |
 | `applications.list(*, search=, page=, page_size=)` | `ApplicationList` |
 | `applications.get(application_id)` | `Application` |
@@ -564,7 +632,8 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 | `applications.delete(application_id)` | `None` |
 | `applications.connect(application_id, numbers)` / `applications.disconnect(application_id, numbers)` | `ApplicationNumbersResult` |
 | `applications.numbers(application_id)` | `list[str]` |
-| `calls.create(from_, to, *, role=, caller_name=, ring_timeout=, dial_music=, status_callback_url=, status_callback_format=, recording_callback_url=, record=, answer_url=, metadata=, idempotency_key=, ...)` | `TelephonyCall` |
+| `calls.create(from_, to, *, type="agent", agent_id=, pipe_id=, instructions=, data=)` | `Call` |
+| `calls.create(from_, to, *, type="human", role=, caller_name=, ring_timeout=, dial_music=, status_callback_url=, status_callback_format=, recording_callback_url=, record=, answer_url=, metadata=, idempotency_key=, ...)` | `TelephonyCall` |
 | `calls.list(*, page=, page_size=, status=, direction=, caller=, callee=, number=, since=)` | `CallList` |
 | `calls.get(call_id)` | `TelephonyCall` |
 | `calls.add_participant(call_id, from_, to, *, ...same options as create)` | `Leg` |

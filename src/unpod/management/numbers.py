@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 from unpod.management._auth import BearerAuth
 from unpod.management._http import AsyncHTTPClient, unwrap_data
 from unpod.models import Number
@@ -156,7 +158,16 @@ class NumbersResource:
 
         ``number`` is the E.164 and is optional; pass it when ``number_id`` is a
         supervoice id, so telephony can resolve the row it owns.
+
+        Deprecated: use ``client.telephony.attach(number, type="agent", agent_id=...)``.
+        It runs the same backend attach. This method keeps working unchanged.
         """
+        warnings.warn(
+            "client.numbers.attach is deprecated; use "
+            "client.telephony.attach(number, type='agent', agent_id=...). It keeps working for now.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         body: dict[str, str] = {"agent_id": agent_id}
         if number is not None:
             body["number"] = number
@@ -169,7 +180,16 @@ class NumbersResource:
         return Number(**resp)
 
     async def detach(self, number_id: str) -> Number:
-        """Detach a number from its agent."""
+        """Detach a number from its agent.
+
+        Deprecated: use ``client.telephony.detach(number)``. It keeps working unchanged.
+        """
+        warnings.warn(
+            "client.numbers.detach is deprecated; use client.telephony.detach(number). "
+            "It keeps working for now.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         resp = unwrap_data(
             await self._http.delete_with_response(f"{_NUMBERS}/{number_id}/attach")
         )
