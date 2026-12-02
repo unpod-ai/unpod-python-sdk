@@ -153,11 +153,19 @@ another succeeds.
 | `"agent"` (default) | Your AI agent | `agent_id` |
 | `"pipeline"` | A speech pipe | `pipe_id` (required) |
 | `"human_call"` | Nobody automatically: your app drives the call with [call control](#call-control-preview) and the [inbound config](#inbound-calls-preview) | Do **not** pass `agent_id` |
+| `"application"` | The answer and hangup URLs of an [application](#applications) | `application_id` (required). Do **not** pass `agent_id` |
 
 ```python
 # A number your own app answers, with no AI agent
 client.telephony.numbers.attach("+919876543210", attach_type="human_call")
+
+# A number whose calls use an application's URLs (naming application_id is enough)
+client.telephony.numbers.attach("+919876543210", application_id=app.id)
 ```
+
+Each item in `result.numbers` also carries `kind` (what the number was attached
+as) and `application_id`. A bad combination, such as `application_id` with
+`agent_id`, raises `ValueError` before any request is sent.
 
 ### Detach
 
@@ -167,6 +175,54 @@ result = client.telephony.numbers.detach("+919876543210")
 
 The number is released, not deleted, so you can attach it again later. Also
 partial-success.
+
+### Applications
+
+An application stores an answer URL, a hangup URL and a fallback answer URL, each
+with an HTTP method. Connect it to numbers and their calls use those URLs.
+
+```python
+apps = client.telephony.applications
+
+app = apps.create(
+    "Support line",
+    answer_url="https://example.com/answer",
+    hangup_url="https://example.com/hangup",
+)                                           # only `name` is required
+
+page = apps.list(search="support", page=1, page_size=10)
+print(page.total, [a.name for a in page])
+
+apps.update(app.id, hangup_url="https://example.com/bye")   # only what you name changes
+res = apps.connect(app.id, ["+919876543210", "+910000000000"])
+for r in res.numbers:
+    print(r.number, r.ok, r.result)         # linked / queued / not_found
+print(apps.numbers(app.id))                 # the connected numbers
+apps.disconnect(app.id, "+919876543210")
+apps.delete(app.id)                         # its numbers are disconnected first
+```
+
+- **Connect** is for numbers you have already attached, whatever they were
+  attached to. It is partial-success: read `ok` and `result` on every item.
+  `queued` means the number is connected and the update to the call platform is
+  retried automatically. To attach a new number and connect it in one step, use
+  `numbers.attach(..., application_id=...)` above.
+- A number belongs to one application at a time. Connecting it to another one
+  moves it.
+- Names are unique in your organization, ignoring case. URLs must be `http` or
+  `https`; methods are `"GET"` or `"POST"` (default `"POST"`). A bad value raises
+  `ValueError` before any request is sent.
+- Editing an application's answer or hangup URL moves every connected number to
+  the new URLs. Pass `""` for a URL to clear it.
+- The fallback answer URL is stored, but the call platform does not use it yet.
+- `is_default_number_app` and `is_default_endpoint_app` mark one application per
+  organization. They do not connect numbers by themselves.
+- A request the server refuses raises `httpx.HTTPStatusError`; a 400 lists the bad
+  fields in `e.response.text`.
+
+These routes are org-scoped like the rest of `client.telephony`: they take
+`TokenAuth` (`UNPOD_PLATFORM_TOKEN` + `UNPOD_ORG_HANDLE`) or `JWTAuth`. Under the
+hood they call `/api/v2/platform/telephony/applications/`.
 
 ### Overview
 
@@ -499,8 +555,15 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 |---|---|
 | `overview()` | `list[NumberOverview]` |
 | `numbers.list()` | `list[Number]` |
-| `numbers.attach(numbers, *, agent_id=, attach_type=, pipe_id=, bridge_slug=, region=)` | `AgentAttachResult` |
+| `numbers.attach(numbers, *, agent_id=, attach_type=, pipe_id=, application_id=, bridge_slug=, region=)` | `AgentAttachResult` |
 | `numbers.detach(numbers)` | `AgentDetachResult` |
+| `applications.create(name, *, answer_url=, answer_method=, hangup_url=, hangup_method=, fallback_answer_url=, fallback_method=, is_default_number_app=, is_default_endpoint_app=, is_public_uri=, subaccount=)` | `Application` |
+| `applications.list(*, search=, page=, page_size=)` | `ApplicationList` |
+| `applications.get(application_id)` | `Application` |
+| `applications.update(application_id, *, name=, answer_url=, ...same options as create)` | `Application` |
+| `applications.delete(application_id)` | `None` |
+| `applications.connect(application_id, numbers)` / `applications.disconnect(application_id, numbers)` | `ApplicationNumbersResult` |
+| `applications.numbers(application_id)` | `list[str]` |
 | `calls.create(from_, to, *, role=, caller_name=, ring_timeout=, dial_music=, status_callback_url=, status_callback_format=, recording_callback_url=, record=, answer_url=, metadata=, idempotency_key=, ...)` | `TelephonyCall` |
 | `calls.list(*, page=, page_size=, status=, direction=, caller=, callee=, number=, since=)` | `CallList` |
 | `calls.get(call_id)` | `TelephonyCall` |

@@ -307,6 +307,7 @@ class _SyncTelephonyNamespace:
     def __init__(self, async_ns: Any) -> None:
         self._async = async_ns
         self.numbers = _SyncResource(async_ns.numbers)
+        self.applications = _SyncResource(async_ns.applications)
         self.trunks = _SyncResource(async_ns.trunks)
         self.calls = _SyncResource(async_ns.calls)
         self.inbound = _SyncResource(async_ns.inbound)
