@@ -358,8 +358,7 @@ class ApplicationsResource:
         replacing any URL the number had before. The call is partial-success:
         check ``ok`` and ``result`` on every item. To attach a number that has no
         attachment yet and connect it in one step, use
-        ``client.telephony.numbers.attach(..., attach_type="application",
-        application_id=...)``.
+        ``client.numbers.attach(numbers, "application", application_id=...)``.
         """
         resp = await self._http.post(
             f"{_item(application_id)}numbers/", json={"numbers": _as_list(numbers)}
