@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
+from typing import Any
 
 from unpod.management._auth import BearerAuth
 from unpod.management._http import AsyncHTTPClient, unwrap_data
 from unpod.models import Number
+from unpod.telephony import ATTACH_TYPES
 
 #: backend-core proxy route (addressed from the host root by ``_http._url``).
 _NUMBERS = "/api/v2/platform/speech/v1/numbers"
@@ -89,8 +92,10 @@ class NumberAgentResource:
 class NumbersResource:
     """Manage phone numbers synced from SIP trunks."""
 
-    def __init__(self, http: AsyncHTTPClient) -> None:
+    def __init__(self, http: AsyncHTTPClient, telephony: Any = None) -> None:
         self._http = http
+        #: the platform-plane namespace that serves the type-based attach / detach
+        self._telephony = telephony
         self.agent = NumberAgentResource(http)
 
     async def list(
@@ -143,54 +148,126 @@ class NumbersResource:
         return resp  # type: ignore[return-value]
 
     async def attach(
-        self, number_id: str, agent_id: str, number: str | None = None
-    ) -> Number:
-        """Attach a number to an agent.
+        self,
+        numbers: str | Sequence[str] | None = None,
+        type: str | None = None,
+        number: str | None = None,
+        *,
+        agent_id: str | None = None,
+        application_id: int | None = None,
+        channels_count: int | None = None,
+        product_id: str | None = None,
+        bridge_slug: str | None = None,
+        region: str | None = None,
+        number_id: str | None = None,
+    ) -> Any:
+        """Attach numbers so calls to them are answered. The one way to attach.
 
-        ``agent_id`` is the binding — the pipe pin is gone, because supervoice
-        stopped storing one and resolved the pipe from the agent instead.
+        ``type`` says what answers the numbers:
 
-        The route is the speech numbers endpoint, which delegates to telephony's
-        attach orchestration: that is what creates the ``VoiceBridgeNumber`` and
-        the LiveKit trunks, then pushes number + both trunk ids back to
-        supervoice. Posting straight to supervoice bound the agent in mongo and
-        left the number with nothing to route through.
+        - ``"agent"``: your supervoice agent. Pass ``agent_id``.
+        - ``"pilot"``: a dashboard (Pilot) agent. Pass ``agent_id``.
+        - ``"application"``: the URLs of a telephony application. Pass ``application_id``.
+        - ``"human_call"``: nobody answers; your own app drives the calls. Pass nothing else.
 
-        ``number`` is the E.164 and is optional; pass it when ``number_id`` is a
-        supervoice id, so telephony can resolve the row it owns.
+        ``numbers`` is one E.164 number or a list. All numbers in one call get the same target.
+        The call is partial-success: read ``ok`` and ``error`` on every item of
+        ``result.numbers``. A mistake (unknown ``type``, a missing or surplus ``agent_id`` or
+        ``application_id``) raises ``ValueError`` before any request. This form needs the
+        platform token (``UNPOD_PLATFORM_TOKEN``) or a JWT; it does not work with a bare API key.
+        ``client.telephony.attach`` is the same method under its older name.
 
-        Deprecated: use ``client.telephony.attach(number, type="agent", agent_id=...)``.
-        It runs the same backend attach. This method keeps working unchanged.
+        Old form, still working but deprecated: ``attach(number_id, agent_id, number=None)``
+        returns a :class:`Number` through the speech route. It is used when ``type`` is not one
+        of the four above (the second argument is then the agent id), or when ``number=`` is
+        given. An old call whose agent is literally named ``agent``, ``pilot``, ``application``,
+        ``human_call`` or ``pipeline`` must pass ``agent_id=`` by keyword.
         """
+        target = numbers if numbers is not None else number_id
+        new_form = (
+            number is None
+            and isinstance(type, str)
+            and type.strip().lower() in ATTACH_TYPES
+        )
+        if new_form:
+            return await self._platform().attach(
+                target,
+                type,
+                agent_id=agent_id,
+                application_id=application_id,
+                channels_count=channels_count,
+                product_id=product_id,
+                bridge_slug=bridge_slug,
+                region=region,
+            )
+        # Old form: attach(number_id, agent_id, number=None).
+        legacy_agent = type if type is not None else agent_id
+        if legacy_agent is None or not isinstance(target, str) or not target:
+            raise ValueError(
+                "attach needs numbers and a type: "
+                "client.numbers.attach(numbers, type, agent_id=... | application_id=...) "
+                f"with type one of {sorted(ATTACH_TYPES)}"
+            )
+        if any(
+            v is not None
+            for v in (application_id, channels_count, product_id, bridge_slug, region)
+        ):
+            raise ValueError(
+                "application_id, channels_count, product_id, bridge_slug and region "
+                f"need type to be one of {sorted(ATTACH_TYPES)}"
+            )
         warnings.warn(
-            "client.numbers.attach is deprecated; use "
-            "client.telephony.attach(number, type='agent', agent_id=...). It keeps working for now.",
+            "client.numbers.attach(number_id, agent_id) is deprecated; use "
+            "client.numbers.attach(numbers, type='agent', agent_id=...). It keeps working for now.",
             DeprecationWarning,
             stacklevel=2,
         )
-        body: dict[str, str] = {"agent_id": agent_id}
+        body: dict[str, str] = {"agent_id": legacy_agent}
         if number is not None:
             body["number"] = number
         resp = unwrap_data(
             await self._http.post(
-                f"{_NUMBERS}/{number_id}/attach",
+                f"{_NUMBERS}/{target}/attach",
                 json=body,
             )
         )
         return Number(**resp)
 
-    async def detach(self, number_id: str) -> Number:
-        """Detach a number from its agent.
+    async def detach(
+        self,
+        numbers: str | Sequence[str] | None = None,
+        *,
+        number_id: str | None = None,
+    ) -> Any:
+        """Detach numbers, whatever they were attached to. The one way to detach.
 
-        Deprecated: use ``client.telephony.detach(number)``. It keeps working unchanged.
+        ``numbers`` is one E.164 number (``"+91..."``) or a list of them. The number is
+        released, not deleted, so it can be attached again. Partial-success, like
+        :meth:`attach`. Same platform-token requirement as :meth:`attach`.
+        ``client.telephony.detach`` is the same method under its older name.
+
+        Old form, still working but deprecated: ``detach(number_id)`` with a plain id (one that
+        does not start with ``+``) goes through the speech route and returns a :class:`Number`.
         """
-        warnings.warn(
-            "client.numbers.detach is deprecated; use client.telephony.detach(number). "
-            "It keeps working for now.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        resp = unwrap_data(
-            await self._http.delete_with_response(f"{_NUMBERS}/{number_id}/attach")
-        )
-        return Number(**resp)
+        target = numbers if numbers is not None else number_id
+        if isinstance(target, str) and target and not target.startswith("+"):
+            warnings.warn(
+                "client.numbers.detach(number_id) is deprecated; use "
+                "client.numbers.detach(numbers) with E.164 numbers. It keeps working for now.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            resp = unwrap_data(
+                await self._http.delete_with_response(f"{_NUMBERS}/{target}/attach")
+            )
+            return Number(**resp)
+        if target is None:
+            raise ValueError("detach needs numbers: one E.164 number or a list of them")
+        return await self._platform().detach(target)
+
+    def _platform(self) -> Any:
+        if self._telephony is None:
+            raise RuntimeError(
+                "this NumbersResource is not wired to the platform plane; use client.numbers"
+            )
+        return self._telephony

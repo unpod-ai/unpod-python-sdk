@@ -542,14 +542,14 @@ class AgentNumbersResource:
         real id there keeps that reference meaningful instead of recording a
         phone number as a database id.
 
-        Deprecated: use ``client.telephony.attach(number, type="agent", agent_id=...)``.
+        Deprecated: use ``client.numbers.attach(number, type="agent", agent_id=...)``.
         This method posts to the same route as ``client.numbers.attach`` (backend-core's
         telephony attach does the work). ``inbound_trunk_id`` and ``outbound_trunk_id`` are
         ignored by the backend. It keeps working unchanged.
         """
         warnings.warn(
             "client.agents.numbers.attach is deprecated; use "
-            "client.telephony.attach(number, type='agent', agent_id=...). It keeps working for now.",
+            "client.numbers.attach(number, type='agent', agent_id=...). It keeps working for now.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -570,10 +570,10 @@ class AgentNumbersResource:
         DELETE on ``/attach``, not POST on ``/detach``: the platform models
         detaching as removing the attachment, and no ``/detach`` route exists.
 
-        Deprecated: use ``client.telephony.detach(number)``. It keeps working unchanged.
+        Deprecated: use ``client.numbers.detach(number)``. It keeps working unchanged.
         """
         warnings.warn(
-            "client.agents.numbers.detach is deprecated; use client.telephony.detach(number). "
+            "client.agents.numbers.detach is deprecated; use client.numbers.detach(number). "
             "It keeps working for now.",
             DeprecationWarning,
             stacklevel=2,

@@ -136,10 +136,10 @@ numbers never appear.
 
 ### Attach
 
-One method attaches every kind of number: `client.telephony.attach(numbers, type=...)`.
+One method attaches every kind of number: `client.numbers.attach(numbers, type=...)`. (`client.telephony.attach` is the same method under its first name.) It needs the platform token or a JWT; a bare API key reaches only the old speech-route form.
 
 ```python
-result = client.telephony.attach("+919876543210", "agent", agent_id="paradise")
+result = client.numbers.attach("+919876543210", "agent", agent_id="paradise")
 for r in result.numbers:
     print(r.number, r.ok, r.kind, r.connection_state, r.error)
 ```
@@ -155,13 +155,13 @@ for r in result.numbers:
 
 ```python
 # many numbers, one target, one request
-client.telephony.attach(["+919876543210", "+919876543211"], "agent", agent_id="paradise")
+client.numbers.attach(["+919876543210", "+919876543211"], "agent", agent_id="paradise")
 
 # a number whose calls use an application's URLs
-client.telephony.attach("+919876543210", "application", application_id=app.id)
+client.numbers.attach("+919876543210", "application", application_id=app.id)
 
 # a number your own app answers, with no AI agent
-client.telephony.attach("+919876543210", "human_call")
+client.numbers.attach("+919876543210", "human_call")
 ```
 
 - `numbers` is one E.164 number or a list. All numbers in a call get the same target; for
@@ -181,17 +181,17 @@ removed in a later release:
 
 | Old | New |
 |---|---|
-| `client.telephony.numbers.attach(n, agent_id=...)` | `client.telephony.attach(n, "pilot", agent_id=...)` (its `agent_id` was always a dashboard agent) |
-| `client.telephony.numbers.attach(n, attach_type="pipeline", pipe_id=...)` | `client.telephony.attach(n, "agent", agent_id=...)` |
-| `client.telephony.numbers.attach(n, attach_type="human_call")` | `client.telephony.attach(n, "human_call")` |
-| `client.telephony.numbers.attach(n, application_id=...)` | `client.telephony.attach(n, "application", application_id=...)` |
-| `client.numbers.attach(number_id, agent_id)` and `client.agents.numbers.attach(agent_id, number)` | `client.telephony.attach(number, "agent", agent_id=...)` |
-| `client.telephony.numbers.detach`, `client.numbers.detach`, `client.agents.numbers.detach` | `client.telephony.detach(numbers)` |
+| `client.telephony.numbers.attach(n, agent_id=...)` | `client.numbers.attach(n, "pilot", agent_id=...)` (its `agent_id` was always a dashboard agent) |
+| `client.telephony.numbers.attach(n, attach_type="pipeline", pipe_id=...)` | `client.numbers.attach(n, "agent", agent_id=...)` |
+| `client.telephony.numbers.attach(n, attach_type="human_call")` | `client.numbers.attach(n, "human_call")` |
+| `client.telephony.numbers.attach(n, application_id=...)` | `client.numbers.attach(n, "application", application_id=...)` |
+| `client.numbers.attach(number_id, agent_id)` and `client.agents.numbers.attach(agent_id, number)` | `client.numbers.attach(number, "agent", agent_id=...)` |
+| `client.telephony.numbers.detach`, `client.numbers.detach`, `client.agents.numbers.detach` | `client.numbers.detach(numbers)` |
 
 ### Detach
 
 ```python
-result = client.telephony.detach("+919876543210")        # or a list of numbers
+result = client.numbers.detach("+919876543210")        # or a list of numbers
 ```
 
 Detach works whatever the number was attached to. The number is released, not deleted, so you
@@ -227,7 +227,7 @@ apps.delete(app.id)                         # its numbers are disconnected first
   attached to. It is partial-success: read `ok` and `result` on every item.
   `queued` means the number is connected and the update to the call platform is
   retried automatically. To attach a new number and connect it in one step, use
-  `client.telephony.attach(..., "application", application_id=...)` above.
+  `client.numbers.attach(..., "application", application_id=...)` above.
 - A number belongs to one application at a time. Connecting it to another one
   moves it.
 - Names are unique in your organization, ignoring case. URLs must be `http` or
@@ -550,7 +550,7 @@ except TelephonyAPIError as e:
         ...
 
 try:
-    await client.telephony.attach("+919876543210", "agent", agent_id="paradise")
+    await client.numbers.attach("+919876543210", "agent", agent_id="paradise")
 except httpx.HTTPStatusError as e:
     print(e.response.status_code, e.response.text)
 ```
@@ -590,7 +590,7 @@ FastAPI handlers): it raises `RuntimeError`. Use `AsyncClient` there.
 `client.telephony.trunks` (`list`, `create`, `get`, `delete`,
 `attach_numbers`, `detach_numbers`) is for bringing **your own SIP carrier**.
 It is beta and not needed for Unpod numbers: to wire a number to an agent use
-`client.telephony.attach`. Trunk methods take numeric `number_ids`, not E.164 numbers.
+`client.numbers.attach`. Trunk methods take numeric `number_ids`, not E.164 numbers.
 
 ## Troubleshooting
 

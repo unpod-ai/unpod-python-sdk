@@ -2,7 +2,7 @@
 
 What lives here:
 
-- ``client.telephony.attach`` / ``detach``  attach numbers to an agent, a dashboard agent, an application
+- ``client.numbers.attach`` / ``detach``  attach numbers to an agent, a dashboard agent, an application
   or nobody (``type=``), and detach them
 - ``client.telephony.numbers``  list your numbers
 - ``client.telephony.applications``  answer / hangup URLs, and the numbers connected to them
@@ -21,7 +21,7 @@ Quick start (reads ``UNPOD_BASE_URL``, ``UNPOD_PLATFORM_TOKEN`` and
     with Client() as client:
         free = [n.number for n in client.telephony.numbers.list()
                 if n.status == "not_assigned"]
-        res = client.telephony.attach(free[0], "agent", agent_id="paradise")
+        res = client.numbers.attach(free[0], "agent", agent_id="paradise")
         print(res.numbers[0].ok, res.numbers[0].error)
 
 Auth: telephony is org-scoped, so it needs ``TokenAuth``/``JWTAuth`` with an org
@@ -138,7 +138,7 @@ class Number(BaseModel):
 class Trunk(BaseModel):
     """Your own SIP carrier trunk (beta). Secrets come back masked.
 
-    Not needed for Unpod numbers: use ``client.telephony.attach``.
+    Not needed for Unpod numbers: use ``client.numbers.attach``.
     """
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -245,7 +245,7 @@ class NumberOverview(BaseModel):
 
 # ── attach types ─────────────────────────────────────────────────────────────
 
-#: What ``client.telephony.attach(type=...)`` accepts, and the backend ``attach_type`` each one
+#: What ``client.numbers.attach(type=...)`` accepts, and the backend ``attach_type`` each one
 #: becomes. The backend calls a supervoice agent ``pipeline`` and a dashboard agent ``agent``; the SDK
 #: names them for what they are so ``agent_id`` is never ambiguous.
 ATTACH_TYPES: dict[str, str] = {
@@ -259,7 +259,9 @@ ATTACH_TYPES: dict[str, str] = {
 
 def _required_numbers(numbers: str | Sequence[str]) -> list[str]:
     """``numbers`` as a list of non-blank strings, else ``ValueError`` (used by the new attach and detach)."""
-    items = [numbers] if isinstance(numbers, str) else list(numbers)  # raw: no str() coercion
+    items = (
+        [numbers] if isinstance(numbers, str) else list(numbers)
+    )  # raw: no str() coercion
     if not items or not all(isinstance(n, str) and n.strip() for n in items):
         raise ValueError("numbers must be one E.164 number or a non-empty list of them")
     return items
@@ -276,7 +278,7 @@ def _attach_body(
     bridge_slug: str | None,
     region: str | None,
 ) -> dict:
-    """The request body for ``client.telephony.attach``. Every mistake raises before any request."""
+    """The request body for ``client.numbers.attach``. Every mistake raises before any request."""
     attach_type = ATTACH_TYPES.get(type) if isinstance(type, str) else None
     if attach_type is None:
         raise ValueError(f"type must be one of {sorted(ATTACH_TYPES)}, got {type!r}")
@@ -384,7 +386,7 @@ class NumbersResource:
         """
         _deprecated(
             "client.telephony.numbers.attach",
-            "client.telephony.attach(numbers, type=...)",
+            "client.numbers.attach(numbers, type=...)",
         )
         if application_id is not None:
             if attach_type is None:
@@ -423,9 +425,7 @@ class NumbersResource:
 
         Deprecated: use :meth:`TelephonyNamespace.detach`.
         """
-        _deprecated(
-            "client.telephony.numbers.detach", "client.telephony.detach(numbers)"
-        )
+        _deprecated("client.telephony.numbers.detach", "client.numbers.detach(numbers)")
         resp = await self._http.post(
             "/telephony/numbers/detach/", json={"numbers": _as_number_list(numbers)}
         )
@@ -436,7 +436,7 @@ class TrunksResource:
     """``client.telephony.trunks``: bring your own SIP carrier (beta).
 
     Not needed for Unpod numbers: to wire a number to an agent use
-    ``client.telephony.attach``. Trunk methods take numeric
+    ``client.numbers.attach``. Trunk methods take numeric
     ``number_ids``, not E.164 numbers.
     """
 

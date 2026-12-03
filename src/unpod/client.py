@@ -130,7 +130,7 @@ class AsyncClient:
         # happen (/api/v2/platform + /speech/v1/analytics).
         self.analytics = AnalyticsResource(self._platform_http)
         self.trunks = TrunksResource(self._http)
-        self.numbers = NumbersResource(self._http)
+        self.numbers = NumbersResource(self._http, telephony=self.telephony)
         self.agents = AgentsNamespace(self._http)
         # The words an agent hears and says. Same plane as agents: an agent's
         # ``domain`` tag and the dictionary it names have to be written through
