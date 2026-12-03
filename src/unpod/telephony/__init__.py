@@ -174,8 +174,12 @@ class NumberResult(BaseModel):
     number: str | None = None
     connection_state: str | None = None
     agent_id: str | None = None  # set when the number is attached to an agent
-    kind: str | None = None  # what the number was attached as: agent, pipeline, human_call, application
-    application_id: int | None = None  # set when the number is connected to an application
+    kind: str | None = (
+        None  # what the number was attached as: agent, pipeline, human_call, application
+    )
+    application_id: int | None = (
+        None  # set when the number is connected to an application
+    )
     ok: bool = False
     error: str | None = None
 
