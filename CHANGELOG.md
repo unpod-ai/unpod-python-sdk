@@ -8,6 +8,8 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-03
+
 ### Added
 - Telephony applications: `client.telephony.applications` with `create`, `list`, `get`, `update` (a PATCH of only the fields you name), `delete`, `connect`, `disconnect` and `numbers`. An application holds an answer URL, a hangup URL and a fallback answer URL, each with an HTTP method; connected numbers use those URLs. Models `Application`, `ApplicationList`, `ApplicationNumbersResult`, `ApplicationNumberResult`. Inputs are checked client-side (`http`/`https` URLs, `GET`/`POST` methods, names up to 255 characters). The routes are the backend's `/api/v2/platform/telephony/applications/`; like the rest of `client.telephony` they take `TokenAuth` or `JWTAuth`. Needs a backend that serves them.
 - `client.telephony.numbers.attach(..., application_id=...)`: attach numbers as type `application` (naming `application_id` alone is enough; `attach_type="application"` also works). `ValueError` before any request for `application_id` with another `attach_type`, with `agent_id` or `pipe_id`, or `attach_type="application"` with no `application_id`. Each attach result item now carries `kind` and `application_id`. Needs a backend with the application routes.
