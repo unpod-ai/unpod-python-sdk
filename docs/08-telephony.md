@@ -188,18 +188,18 @@ app = apps.create(
     "Support line",
     answer_url="https://example.com/answer",
     hangup_url="https://example.com/hangup",
-)                                           # only `name` is required
+)  # only `name` is required
 
 page = apps.list(search="support", page=1, page_size=10)
 print(page.total, [a.name for a in page])
 
-apps.update(app.id, hangup_url="https://example.com/bye")   # only what you name changes
+apps.update(app.id, hangup_url="https://example.com/bye")  # only what you name changes
 res = apps.connect(app.id, ["+919876543210", "+910000000000"])
 for r in res.numbers:
-    print(r.number, r.ok, r.result)         # linked / queued / not_found
-print(apps.numbers(app.id))                 # the connected numbers
+    print(r.number, r.ok, r.result)  # linked / queued / not_found
+print(apps.numbers(app.id))  # the connected numbers
 apps.disconnect(app.id, "+919876543210")
-apps.delete(app.id)                         # its numbers are disconnected first
+apps.delete(app.id)  # its numbers are disconnected first
 ```
 
 - **Connect** is for numbers you have already attached, whatever they were
