@@ -655,7 +655,12 @@ class CallsResource:
                     "(drop them, or use type='human')"
                 )
             body = _agent_call_body(
-                from_, to, agent_id=agent_id, pipe_id=pipe_id, instructions=instructions, data=data
+                from_,
+                to,
+                agent_id=agent_id,
+                pipe_id=pipe_id,
+                instructions=instructions,
+                data=data,
             )
             resp = await _call(self._http.post(_AGENT_CALLS, json=body))
             return Call(**unwrap_data(resp))  # type: ignore[arg-type]

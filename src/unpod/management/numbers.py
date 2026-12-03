@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Sequence
 from typing import Any
 
@@ -177,7 +176,7 @@ class NumbersResource:
         platform token (``UNPOD_PLATFORM_TOKEN``) or a JWT; it does not work with a bare API key.
         ``client.telephony.attach`` is the same method under its older name.
 
-        Old form, still working but deprecated: ``attach(number_id, agent_id, number=None)``
+        Old form, still supported: ``attach(number_id, agent_id, number=None)``
         returns a :class:`Number` through the speech route. It is used when ``type`` is not one
         of the four above (the second argument is then the agent id), or when ``number=`` is
         given. An old call whose agent is literally named ``agent``, ``pilot``, ``application``,
@@ -216,12 +215,6 @@ class NumbersResource:
                 "application_id, channels_count, product_id, bridge_slug and region "
                 f"need type to be one of {sorted(ATTACH_TYPES)}"
             )
-        warnings.warn(
-            "client.numbers.attach(number_id, agent_id) is deprecated; use "
-            "client.numbers.attach(numbers, type='agent', agent_id=...). It keeps working for now.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
         body: dict[str, str] = {"agent_id": legacy_agent}
         if number is not None:
             body["number"] = number
@@ -246,17 +239,11 @@ class NumbersResource:
         :meth:`attach`. Same platform-token requirement as :meth:`attach`.
         ``client.telephony.detach`` is the same method under its older name.
 
-        Old form, still working but deprecated: ``detach(number_id)`` with a plain id (one that
+        Old form, still supported: ``detach(number_id)`` with a plain id (one that
         does not start with ``+``) goes through the speech route and returns a :class:`Number`.
         """
         target = numbers if numbers is not None else number_id
         if isinstance(target, str) and target and not target.startswith("+"):
-            warnings.warn(
-                "client.numbers.detach(number_id) is deprecated; use "
-                "client.numbers.detach(numbers) with E.164 numbers. It keeps working for now.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
             resp = unwrap_data(
                 await self._http.delete_with_response(f"{_NUMBERS}/{target}/attach")
             )

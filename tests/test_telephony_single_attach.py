@@ -1,5 +1,7 @@
 """``client.numbers.attach(numbers, type=...)`` and ``client.numbers.detach(numbers)``.
 
+No attach or detach method warns: the older ones keep working and say nothing.
+
 ``client.telephony.attach`` / ``detach`` are the same methods under their first name.
 
 One attach and one detach for every kind of number. The old methods keep working and warn.
@@ -7,6 +9,9 @@ Fixtures use the real wire shape (``{"status_code", "message", "data"}``); nothi
 """
 
 from __future__ import annotations
+
+import contextlib
+import warnings
 
 import pytest
 
@@ -18,6 +23,15 @@ from unpod.telephony import (
     AgentDetachResult,
     TelephonyNamespace,
 )
+
+
+@contextlib.contextmanager
+def _no_warning():
+    """Any warning inside the block fails the test."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        yield
+
 
 ATTACH = "/telephony/numbers/attach/"
 DETACH = "/telephony/numbers/detach/"
@@ -248,32 +262,32 @@ async def test_detach_posts_the_numbers_to_the_detach_route():
 
 
 @pytest.mark.anyio
-async def test_telephony_numbers_attach_still_works_unchanged_and_warns():
+async def test_telephony_numbers_attach_still_works_unchanged_without_a_warning():
     ns, http = _ns()
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.attach"):
+    with _no_warning():
         await ns.numbers.attach(NUM, agent_id="sales")
     # its agent_id is still a dashboard agent, exactly as before
     assert _body(http) == {"numbers": [NUM], "agent_id": "sales"}
 
 
 @pytest.mark.anyio
-async def test_telephony_numbers_detach_still_works_and_warns():
+async def test_telephony_numbers_detach_still_works_without_a_warning():
     ns, http = _ns()
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.detach"):
+    with _no_warning():
         await ns.numbers.detach(NUM)
     assert http.calls == [("POST", DETACH, {"numbers": [NUM]})]
 
 
 @pytest.mark.anyio
-async def test_client_numbers_attach_and_detach_still_work_and_warn():
+async def test_client_numbers_attach_and_detach_still_work_without_a_warning():
     http = _FakeHTTP()
     http.post = _speech_post(
         http
     )  # the speech route answers one number, not a result list
     res = SpeechNumbersResource(http)
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.attach"):
+    with _no_warning():
         await res.attach("n-1", "paradise", number=NUM)
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.detach"):
+    with _no_warning():
         await res.detach("n-1")
     assert [c[:2] for c in http.calls] == [
         ("POST", "/api/v2/platform/speech/v1/numbers/n-1/attach"),
@@ -282,13 +296,13 @@ async def test_client_numbers_attach_and_detach_still_work_and_warn():
 
 
 @pytest.mark.anyio
-async def test_agents_numbers_attach_and_detach_still_work_and_warn():
+async def test_agents_numbers_attach_and_detach_still_work_without_a_warning():
     http = _FakeHTTP()
     http.post = _speech_post(http)
     res = AgentNumbersResource(http)
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.attach"):
+    with _no_warning():
         await res.attach("paradise", NUM)
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.detach"):
+    with _no_warning():
         await res.detach("n-1")
     assert [c[:2] for c in http.calls] == [
         ("POST", f"/api/v2/platform/speech/v1/numbers/{NUM}/attach"),
@@ -391,9 +405,9 @@ async def test_client_numbers_attach_takes_a_list_and_the_extra_options():
 
 
 @pytest.mark.anyio
-async def test_client_numbers_attach_old_form_still_goes_to_the_speech_route_and_warns():
+async def test_client_numbers_attach_old_form_still_goes_to_the_speech_route_and_does_not_warn():
     numbers, http, speech = _numbers()
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.attach"):
+    with _no_warning():
         res = await numbers.attach("n-1", "paradise", number=NUM)
     assert res.id == "n-1" if hasattr(res, "id") else True
     assert http.calls == []
@@ -404,16 +418,16 @@ async def test_client_numbers_attach_old_form_still_goes_to_the_speech_route_and
             {"agent_id": "paradise", "number": NUM},
         )
     ]
-    with pytest.warns(DeprecationWarning):
+    with _no_warning():
         await numbers.attach("n-1", agent_id="paradise")  # keyword agent, no type
-    with pytest.warns(DeprecationWarning):
+    with _no_warning():
         await numbers.attach(number_id="n-1", agent_id="paradise")
 
 
 @pytest.mark.anyio
 async def test_client_numbers_attach_old_form_with_an_agent_named_like_a_type_needs_the_keyword():
     numbers, http, speech = _numbers()
-    with pytest.warns(DeprecationWarning):
+    with _no_warning():
         await numbers.attach(
             "n-1", agent_id="agent"
         )  # an agent literally named "agent"
@@ -457,9 +471,9 @@ async def test_client_numbers_detach_with_e164_uses_the_platform_route_and_does_
 
 
 @pytest.mark.anyio
-async def test_client_numbers_detach_with_a_plain_id_is_the_old_route_and_warns():
+async def test_client_numbers_detach_with_a_plain_id_is_the_old_route_and_does_not_warn():
     numbers, http, speech = _numbers()
-    with pytest.warns(DeprecationWarning, match=r"client\.numbers\.detach"):
+    with _no_warning():
         await numbers.detach("n-1")
     assert [c[:2] for c in speech.calls] == [
         ("DELETE", "/api/v2/platform/speech/v1/numbers/n-1/attach")

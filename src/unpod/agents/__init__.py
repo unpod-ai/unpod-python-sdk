@@ -30,7 +30,6 @@ belongs to the agent, so editing it reaches every voice.
 
 from __future__ import annotations
 
-import warnings
 from enum import StrEnum
 from typing import Any
 
@@ -542,17 +541,11 @@ class AgentNumbersResource:
         real id there keeps that reference meaningful instead of recording a
         phone number as a database id.
 
-        Deprecated: use ``client.numbers.attach(number, type="agent", agent_id=...)``.
-        This method posts to the same route as ``client.numbers.attach`` (backend-core's
-        telephony attach does the work). ``inbound_trunk_id`` and ``outbound_trunk_id`` are
+        This method posts to the same route as the old form of ``client.numbers.attach``
+        (backend-core's telephony attach does the work). ``client.numbers.attach(number,
+        "agent", agent_id=...)`` is the common method for every kind of number. ``inbound_trunk_id`` and ``outbound_trunk_id`` are
         ignored by the backend. It keeps working unchanged.
         """
-        warnings.warn(
-            "client.agents.numbers.attach is deprecated; use "
-            "client.numbers.attach(number, type='agent', agent_id=...). It keeps working for now.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
         body: dict[str, Any] = {"number": number, "agent_id": agent_id}
         if inbound_trunk_id is not None:
             body["inbound_trunk_id"] = inbound_trunk_id
@@ -570,14 +563,7 @@ class AgentNumbersResource:
         DELETE on ``/attach``, not POST on ``/detach``: the platform models
         detaching as removing the attachment, and no ``/detach`` route exists.
 
-        Deprecated: use ``client.numbers.detach(number)``. It keeps working unchanged.
         """
-        warnings.warn(
-            "client.agents.numbers.detach is deprecated; use client.numbers.detach(number). "
-            "It keeps working for now.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
         resp = await self._http.delete_with_response(
             f"/api/v2/platform/speech/v1/numbers/{number_id}/attach"
         )

@@ -34,7 +34,6 @@ on a different service. Guide: ``docs/08-telephony.md``.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -317,14 +316,6 @@ def _attach_body(
     return body
 
 
-def _deprecated(old: str, new: str) -> None:
-    warnings.warn(
-        f"{old} is deprecated; use {new}. It keeps working for now.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
-
-
 # ── resources ────────────────────────────────────────────────────────────────
 
 
@@ -380,14 +371,9 @@ class NumbersResource:
         A request the server rejects outright raises ``httpx.HTTPStatusError``;
         the reason is in ``e.response.text``.
 
-        Deprecated: use :meth:`TelephonyNamespace.attach`, which names a supervoice
-        agent and a dashboard agent separately. This method keeps its behavior: its
-        ``agent_id`` is a dashboard (Pilot) agent.
+        :meth:`TelephonyNamespace.attach` is the common method: it names a supervoice agent
+        and a dashboard agent separately. Here ``agent_id`` is a dashboard (Pilot) agent.
         """
-        _deprecated(
-            "client.telephony.numbers.attach",
-            "client.numbers.attach(numbers, type=...)",
-        )
         if application_id is not None:
             if attach_type is None:
                 attach_type = "application"
@@ -423,9 +409,7 @@ class NumbersResource:
         Only the numbers are needed. A detached number is released, not deleted,
         so it can be attached again later. Partial-success, like ``attach``.
 
-        Deprecated: use :meth:`TelephonyNamespace.detach`.
         """
-        _deprecated("client.telephony.numbers.detach", "client.numbers.detach(numbers)")
         resp = await self._http.post(
             "/telephony/numbers/detach/", json={"numbers": _as_number_list(numbers)}
         )

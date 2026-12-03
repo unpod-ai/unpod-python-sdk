@@ -176,8 +176,8 @@ client.numbers.attach("+919876543210", "human_call")
   `httpx.HTTPStatusError`; the reason is in `e.response.text`.
 - `"pipeline"` is accepted as another name for `"agent"` (the backend's word for a supervoice agent).
 
-**Moving from the old methods.** These still work and now warn (`DeprecationWarning`), and will be
-removed in a later release:
+**The older attach methods.** These still work, unchanged and without a warning. The common method
+is the one in the right column:
 
 | Old | New |
 |---|---|
@@ -191,7 +191,7 @@ removed in a later release:
 ### Detach
 
 ```python
-result = client.numbers.detach("+919876543210")        # or a list of numbers
+result = client.numbers.detach("+919876543210")  # or a list of numbers
 ```
 
 Detach works whatever the number was attached to. The number is released, not deleted, so you
@@ -209,18 +209,18 @@ app = apps.create(
     "Support line",
     answer_url="https://example.com/answer",
     hangup_url="https://example.com/hangup",
-)                                           # only `name` is required
+)  # only `name` is required
 
 page = apps.list(search="support", page=1, page_size=10)
 print(page.total, [a.name for a in page])
 
-apps.update(app.id, hangup_url="https://example.com/bye")   # only what you name changes
+apps.update(app.id, hangup_url="https://example.com/bye")  # only what you name changes
 res = apps.connect(app.id, ["+919876543210", "+910000000000"])
 for r in res.numbers:
-    print(r.number, r.ok, r.result)         # linked / queued / not_found
-print(apps.numbers(app.id))                 # the connected numbers
+    print(r.number, r.ok, r.result)  # linked / queued / not_found
+print(apps.numbers(app.id))  # the connected numbers
 apps.disconnect(app.id, "+919876543210")
-apps.delete(app.id)                         # its numbers are disconnected first
+apps.delete(app.id)  # its numbers are disconnected first
 ```
 
 - **Connect** is for numbers you have already attached, whatever they were
@@ -265,15 +265,20 @@ One method starts every kind of call: `client.telephony.calls.create(from_, to, 
 ```python
 # An agent call. from_ is optional: Unpod picks one of your numbers.
 call = client.telephony.calls.create(
-    "+918069760249", "+918847348129",
-    type="agent", agent_id="paradise", instructions="Keep it short.",
+    "+918069760249",
+    "+918847348129",
+    type="agent",
+    agent_id="paradise",
+    instructions="Keep it short.",
 )
 print(call.call_id, call.status)
 
 # A human call: your app controls it
 leg = client.telephony.calls.create(
-    "+918069760249", "+918847348129",
-    type="human", answer_url="https://example.com/answer",
+    "+918069760249",
+    "+918847348129",
+    type="human",
+    answer_url="https://example.com/answer",
 )
 ```
 
@@ -624,7 +629,7 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 | `numbers.list()` | `list[Number]` |
 | `attach(numbers, type, *, agent_id=, application_id=, channels_count=, product_id=, bridge_slug=, region=)` | `AgentAttachResult` |
 | `detach(numbers)` | `AgentDetachResult` |
-| `numbers.attach(...)` / `numbers.detach(...)` *(deprecated)* | `AgentAttachResult` / `AgentDetachResult` |
+| `telephony.numbers.attach(...)` / `detach(...)` (older form) | `AgentAttachResult` / `AgentDetachResult` |
 | `applications.create(name, *, answer_url=, answer_method=, hangup_url=, hangup_method=, fallback_answer_url=, fallback_method=, is_default_number_app=, is_default_endpoint_app=, is_public_uri=, subaccount=)` | `Application` |
 | `applications.list(*, search=, page=, page_size=)` | `ApplicationList` |
 | `applications.get(application_id)` | `Application` |
