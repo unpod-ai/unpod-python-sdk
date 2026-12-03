@@ -2,7 +2,8 @@
 
 What lives here:
 
-- ``client.telephony.numbers``  list your numbers, attach one to an agent, detach it
+- ``client.telephony.numbers``  list your numbers, attach one to an agent or an application, detach it
+- ``client.telephony.applications``  answer / hangup URLs, and the numbers connected to them
 - ``client.telephony.overview()``  per-number status (is it linked, which agent)
 - ``client.telephony.calls``  control live calls yourself (preview, see ``calls.py``)
 - ``client.telephony.inbound``  what happens when someone calls your number (preview)
@@ -36,6 +37,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from unpod.management._http import AsyncHTTPClient, unwrap_data
 from unpod.telephony.answer import Response as AnswerResponse
+from unpod.telephony.applications import (
+    Application,
+    ApplicationList,
+    ApplicationNumberResult,
+    ApplicationNumbersResult,
+    ApplicationsResource,
+)
 from unpod.telephony.calls import (
     CALL_API_PATHS,
     CallList,
@@ -166,6 +174,12 @@ class NumberResult(BaseModel):
     number: str | None = None
     connection_state: str | None = None
     agent_id: str | None = None  # set when the number is attached to an agent
+    kind: str | None = (
+        None  # what the number was attached as: agent, pipeline, human_call, application
+    )
+    application_id: int | None = (
+        None  # set when the number is connected to an application
+    )
     ok: bool = False
     error: str | None = None
 
@@ -253,6 +267,7 @@ class NumbersResource:
         agent_id: str | None = None,
         attach_type: str | None = None,
         pipe_id: str | None = None,
+        application_id: int | None = None,
         bridge_slug: str | None = None,
         region: str | None = None,
     ) -> AgentAttachResult:
@@ -265,14 +280,33 @@ class NumbersResource:
                 ``"agent"`` (default) your AI agent;
                 ``"pipeline"`` a speech pipe, needs ``pipe_id``;
                 ``"human_call"`` no agent, your app drives calls through
-                ``client.telephony.calls`` / ``inbound`` (omit ``agent_id``).
+                ``client.telephony.calls`` / ``inbound`` (omit ``agent_id``);
+                ``"application"`` no agent, inbound and outbound calls use the
+                answer and hangup URLs of a telephony application (needs
+                ``application_id``). Naming ``application_id`` alone is enough.
             pipe_id: Required when ``attach_type="pipeline"``.
+            application_id: The application to connect (see
+                ``client.telephony.applications``). It must belong to your
+                organization. Only valid with ``attach_type="application"``.
             bridge_slug, region: Advanced; leave unset.
 
         Partial-success: check ``ok``/``error`` on each item of ``result.numbers``.
         A request the server rejects outright raises ``httpx.HTTPStatusError``;
         the reason is in ``e.response.text``.
         """
+        if application_id is not None:
+            if attach_type is None:
+                attach_type = "application"
+            elif attach_type != "application":
+                raise ValueError(
+                    "application_id is only valid with attach_type='application'"
+                )
+            if agent_id is not None or pipe_id is not None:
+                raise ValueError(
+                    "an application number has no agent: omit agent_id and pipe_id"
+                )
+        elif attach_type == "application":
+            raise ValueError("attach_type='application' needs application_id")
         body: dict = {"numbers": _as_number_list(numbers)}
         if agent_id is not None:
             body["agent_id"] = agent_id
@@ -280,6 +314,8 @@ class NumbersResource:
             body["attach_type"] = attach_type
         if pipe_id is not None:
             body["pipe_id"] = pipe_id
+        if application_id is not None:
+            body["application_id"] = application_id
         if bridge_slug is not None:
             body["bridge_slug"] = bridge_slug
         if region is not None:
@@ -381,12 +417,13 @@ class TrunksResource:
 
 
 class TelephonyNamespace:
-    """``client.telephony``: ``numbers``, ``calls``, ``inbound``,
+    """``client.telephony``: ``numbers``, ``applications``, ``calls``, ``inbound``,
     ``webhook_secret``, ``trunks`` (beta) and :meth:`overview`."""
 
     def __init__(self, http: AsyncHTTPClient) -> None:
         self._http = http
         self.numbers = NumbersResource(http)
+        self.applications = ApplicationsResource(http)
         self.trunks = TrunksResource(http)
         self.calls = CallsResource(http)
         self.inbound = InboundResource(http)
@@ -408,6 +445,11 @@ __all__ = [
     "AgentAttachResult",
     "AgentDetachResult",
     "AnswerResponse",
+    "Application",
+    "ApplicationList",
+    "ApplicationNumberResult",
+    "ApplicationNumbersResult",
+    "ApplicationsResource",
     "AttachResult",
     "CallEvent",
     "CallList",
