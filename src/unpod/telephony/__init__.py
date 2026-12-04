@@ -2,10 +2,13 @@
 
 What lives here:
 
-- ``client.telephony.numbers``  list your numbers, attach one to an agent or an application, detach it
+- ``client.numbers.attach`` / ``detach``  attach numbers to an agent, a dashboard agent, an application
+  or nobody (``type=``), and detach them
+- ``client.telephony.numbers``  list your numbers
 - ``client.telephony.applications``  answer / hangup URLs, and the numbers connected to them
 - ``client.telephony.overview()``  per-number status (is it linked, which agent)
-- ``client.telephony.calls``  control live calls yourself (preview, see ``calls.py``)
+- ``client.telephony.calls``  start a call (an agent call, or a raw leg you control) and control live calls
+  yourself (preview, see ``calls.py``)
 - ``client.telephony.inbound``  what happens when someone calls your number (preview)
 - ``client.telephony.webhook_secret`` + :func:`parse_call_event`  signed call events
 - ``client.telephony.trunks``  bring your own SIP carrier (beta)
@@ -18,7 +21,7 @@ Quick start (reads ``UNPOD_BASE_URL``, ``UNPOD_PLATFORM_TOKEN`` and
     with Client() as client:
         free = [n.number for n in client.telephony.numbers.list()
                 if n.status == "not_assigned"]
-        res = client.telephony.numbers.attach(free[0], agent_id="sales-agent")
+        res = client.numbers.attach(free[0], "agent", agent_id="paradise")
         print(res.numbers[0].ok, res.numbers[0].error)
 
 Auth: telephony is org-scoped, so it needs ``TokenAuth``/``JWTAuth`` with an org
@@ -134,7 +137,7 @@ class Number(BaseModel):
 class Trunk(BaseModel):
     """Your own SIP carrier trunk (beta). Secrets come back masked.
 
-    Not needed for Unpod numbers: use ``client.telephony.numbers.attach``.
+    Not needed for Unpod numbers: use ``client.numbers.attach``.
     """
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
@@ -239,6 +242,80 @@ class NumberOverview(BaseModel):
     in_sync: bool | None = None
 
 
+# ── attach types ─────────────────────────────────────────────────────────────
+
+#: What ``client.numbers.attach(type=...)`` accepts, and the backend ``attach_type`` each one
+#: becomes. The backend calls a supervoice agent ``pipeline`` and a dashboard agent ``agent``; the SDK
+#: names them for what they are so ``agent_id`` is never ambiguous.
+ATTACH_TYPES: dict[str, str] = {
+    "agent": "pipeline",  # a supervoice agent (what ``client.agents`` creates)
+    "pilot": "agent",  # a dashboard (Pilot) agent
+    "application": "application",  # the answer / hangup URLs of a telephony application
+    "human_call": "human_call",  # no agent: your own app drives the calls
+    "pipeline": "pipeline",  # the backend's name for ``agent``, accepted as an alias
+}
+
+
+def _required_numbers(numbers: str | Sequence[str]) -> list[str]:
+    """``numbers`` as a list of non-blank strings, else ``ValueError`` (used by the new attach and detach)."""
+    items = (
+        [numbers] if isinstance(numbers, str) else list(numbers)
+    )  # raw: no str() coercion
+    if not items or not all(isinstance(n, str) and n.strip() for n in items):
+        raise ValueError("numbers must be one E.164 number or a non-empty list of them")
+    return items
+
+
+def _attach_body(
+    numbers: str | Sequence[str],
+    type: str,
+    *,
+    agent_id: str | None,
+    application_id: int | None,
+    channels_count: int | None,
+    product_id: str | None,
+    bridge_slug: str | None,
+    region: str | None,
+) -> dict:
+    """The request body for ``client.numbers.attach``. Every mistake raises before any request."""
+    attach_type = ATTACH_TYPES.get(type) if isinstance(type, str) else None
+    if attach_type is None:
+        raise ValueError(f"type must be one of {sorted(ATTACH_TYPES)}, got {type!r}")
+    agent_id = agent_id.strip() if isinstance(agent_id, str) else agent_id
+    if type in ("agent", "pipeline", "pilot"):
+        if not agent_id:
+            raise ValueError(f"type={type!r} needs agent_id")
+        if application_id is not None:
+            raise ValueError(f"type={type!r} takes agent_id, not application_id")
+    elif type == "application":
+        if application_id is None:
+            raise ValueError("type='application' needs application_id")
+        if agent_id:
+            raise ValueError("an application number has no agent: omit agent_id")
+    else:  # human_call
+        if agent_id or application_id is not None:
+            raise ValueError("a human_call number has no agent or application")
+    if channels_count is not None and channels_count < 1:
+        raise ValueError("channels_count must be at least 1")
+
+    body: dict = {"numbers": _required_numbers(numbers), "attach_type": attach_type}
+    if type in ("agent", "pipeline"):
+        body["supervoice_agent_id"] = agent_id
+    elif type == "pilot":
+        body["agent_id"] = agent_id
+    elif type == "application":
+        body["application_id"] = application_id
+    if channels_count is not None:
+        body["channels_count"] = channels_count
+    if product_id is not None:
+        body["product_id"] = product_id
+    if bridge_slug is not None:
+        body["bridge_slug"] = bridge_slug
+    if region is not None:
+        body["region"] = region
+    return body
+
+
 # ── resources ────────────────────────────────────────────────────────────────
 
 
@@ -293,6 +370,9 @@ class NumbersResource:
         Partial-success: check ``ok``/``error`` on each item of ``result.numbers``.
         A request the server rejects outright raises ``httpx.HTTPStatusError``;
         the reason is in ``e.response.text``.
+
+        :meth:`TelephonyNamespace.attach` is the common method: it names a supervoice agent
+        and a dashboard agent separately. Here ``agent_id`` is a dashboard (Pilot) agent.
         """
         if application_id is not None:
             if attach_type is None:
@@ -328,6 +408,7 @@ class NumbersResource:
 
         Only the numbers are needed. A detached number is released, not deleted,
         so it can be attached again later. Partial-success, like ``attach``.
+
         """
         resp = await self._http.post(
             "/telephony/numbers/detach/", json={"numbers": _as_number_list(numbers)}
@@ -339,7 +420,7 @@ class TrunksResource:
     """``client.telephony.trunks``: bring your own SIP carrier (beta).
 
     Not needed for Unpod numbers: to wire a number to an agent use
-    ``client.telephony.numbers.attach``. Trunk methods take numeric
+    ``client.numbers.attach``. Trunk methods take numeric
     ``number_ids``, not E.164 numbers.
     """
 
@@ -429,6 +510,66 @@ class TelephonyNamespace:
         self.inbound = InboundResource(http)
         self.webhook_secret = WebhookSecretResource(http)
 
+    async def attach(
+        self,
+        numbers: str | Sequence[str],
+        type: str,
+        *,
+        agent_id: str | None = None,
+        application_id: int | None = None,
+        channels_count: int | None = None,
+        product_id: str | None = None,
+        bridge_slug: str | None = None,
+        region: str | None = None,
+    ) -> AgentAttachResult:
+        """Attach one or more numbers so calls to them are answered. The one way to attach.
+
+        ``type`` says what answers the numbers:
+
+        - ``"agent"``: your supervoice agent (what ``client.agents`` creates). Pass ``agent_id``.
+        - ``"pilot"``: a dashboard (Pilot) agent. Pass ``agent_id``.
+        - ``"application"``: the answer and hangup URLs of a telephony application
+          (``client.telephony.applications``). Pass ``application_id``.
+        - ``"human_call"``: nobody answers; your own app drives the calls with
+          ``client.telephony.calls`` and ``inbound``. Pass nothing else.
+
+        ``numbers`` is one E.164 number or a list of them. All numbers in one call get the
+        same target; for different targets make one call per target. The call is
+        partial-success: read ``ok`` and ``error`` on every item of ``result.numbers``. Each
+        item also carries ``kind`` and ``application_id``.
+
+        ``channels_count`` is the concurrent channels per number (at least 1; the server
+        defaults to 1). ``product_id`` stamps billing and call records; leave it out to take
+        the server's default. ``bridge_slug`` and ``region`` are advanced.
+
+        A mistake (an unknown ``type``, a missing or surplus ``agent_id`` / ``application_id``)
+        raises ``ValueError`` before any request. A request the server rejects outright raises
+        ``httpx.HTTPStatusError``; the reason is in ``e.response.text``.
+        """
+        body = _attach_body(
+            numbers,
+            type,
+            agent_id=agent_id,
+            application_id=application_id,
+            channels_count=channels_count,
+            product_id=product_id,
+            bridge_slug=bridge_slug,
+            region=region,
+        )
+        resp = await self._http.post("/telephony/numbers/attach/", json=body)
+        return AgentAttachResult(**unwrap_data(resp))
+
+    async def detach(self, numbers: str | Sequence[str]) -> AgentDetachResult:
+        """Detach numbers by E.164 number, whatever they were attached to.
+
+        The number is released, not deleted, so it can be attached again later.
+        Partial-success, like :meth:`attach`.
+        """
+        resp = await self._http.post(
+            "/telephony/numbers/detach/", json={"numbers": _required_numbers(numbers)}
+        )
+        return AgentDetachResult(**unwrap_data(resp))
+
     async def overview(self) -> list[NumberOverview]:
         """One :class:`NumberOverview` per number of your org."""
         resp = unwrap_data(await self._http.get("/telephony/overview/"))
@@ -443,6 +584,7 @@ __all__ = [
     "STREAM_STARTED",
     "STREAM_STOPPED",
     "AgentAttachResult",
+    "ATTACH_TYPES",
     "AgentDetachResult",
     "AnswerResponse",
     "Application",

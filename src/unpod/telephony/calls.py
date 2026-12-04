@@ -43,6 +43,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from unpod.management._http import AsyncHTTPClient, unwrap_data
+from unpod.models import Call
 
 # ── routes ───────────────────────────────────────────────────────────────────
 
@@ -352,6 +353,70 @@ def _status_events_str(value: str | Sequence[str]) -> str:
     return ",".join(items)
 
 
+#: The agent-call route. It lives on the speech plane, addressed from the host root like every
+#: other backend-core ``/api/`` path (``AsyncHTTPClient._url`` keeps it off the telephony base).
+_AGENT_CALLS = "/api/v2/platform/speech/v1/calls"
+
+#: What ``type=`` accepts for ``calls.create``. ``"human"`` is a call your own app controls (the SBC call
+#: API); ``"agent"`` is an agent call (the speech route). ``"human_call"`` is the attach type's name for
+#: the same idea and is accepted as an alias.
+_CALL_TYPES = {"agent": "agent", "human": "human", "human_call": "human"}
+
+
+def _call_type(
+    type: str | None,
+    agent_id: str | None,
+    pipe_id: str | None,
+    instructions: str | None,
+    data: dict[str, Any] | None,
+) -> str:
+    """``"agent"`` or ``"human"``, and every contradiction raises before any request.
+
+    An explicit ``type`` decides. Left out, it is inferred the way it always was: an agent id (or pipe
+    id) means an agent call, anything else a human call, so existing ``calls.create(from_, to)`` callers
+    are unchanged.
+    """
+    if type is None:
+        kind = "agent" if (agent_id or pipe_id) else "human"
+    else:
+        kind = _CALL_TYPES.get(type.strip().lower()) if isinstance(type, str) else None
+        if kind is None:
+            raise ValueError(f"type must be 'agent' or 'human', got {type!r}")
+    if kind == "agent":
+        if not (agent_id or pipe_id):
+            raise ValueError("type='agent' needs agent_id (or pipe_id)")
+    elif agent_id or pipe_id or instructions is not None or data is not None:
+        raise ValueError(
+            "a human call has no agent: drop agent_id, pipe_id, instructions and data, "
+            "or use type='agent'"
+        )
+    return kind
+
+
+def _agent_call_body(
+    from_: str | None,
+    to: str,
+    *,
+    agent_id: str | None,
+    pipe_id: str | None,
+    instructions: str | None,
+    data: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """The body of an agent call. The agent route names the numbers ``to_number`` / ``from_number``."""
+    body: dict[str, Any] = {"to_number": to}
+    if from_ is not None:
+        body["from_number"] = from_
+    if agent_id:
+        body["agent_id"] = agent_id
+    if pipe_id:
+        body["pipe_id"] = pipe_id
+    if instructions is not None:
+        body["instructions"] = instructions
+    if data is not None:
+        body["data"] = data
+    return body
+
+
 def _leg_body(
     from_: str,
     to: str,
@@ -475,9 +540,14 @@ class CallsResource:
 
     async def create(
         self,
-        from_: str,
-        to: str,
+        from_: str | None = None,
+        to: str | None = None,
         *,
+        type: Literal["agent", "human"] | None = None,
+        agent_id: str | None = None,
+        pipe_id: str | None = None,
+        instructions: str | None = None,
+        data: dict[str, Any] | None = None,
         role: str | None = None,
         caller_name: str | None = None,
         friendly_name: str | None = None,
@@ -499,21 +569,33 @@ class CallsResource:
         status_callback_events: str | Sequence[str] | None = None,
         end_mpc_on_exit: bool | None = None,
         idempotency_key: str | None = None,
-    ) -> TelephonyCall:
-        """Start a call by dialing the first participant.
+    ) -> TelephonyCall | Call:
+        """Start a call. The one way to start a call; ``type`` says which kind.
 
-        ``from_`` is one of your org's numbers (E.164), else 400
-        ``from_not_owned``. ``to`` is an E.164 number or a SIP URI. Returns at
-        once with ``state="initiated"``; progress (``Ringing``, ``Answered``,
-        ``Hangup``) arrives as events at ``status_callback_url``. Add the second
-        person with :meth:`add_participant`.
+        **``type="agent"``: an agent call.** Pass ``agent_id`` (your supervoice agent) or ``pipe_id``.
+        Supervoice dials ``to`` and the agent talks; the agent's ``dispatch_mode`` picks LiveKit or
+        the SBC. ``from_`` is optional (the platform picks one of your numbers). ``instructions``
+        and ``data`` are passed to the agent. This goes through the agent route and returns a
+        :class:`~unpod.models.Call` in its queued state, not call completion; read ``status`` and
+        ``call_id``.
 
-        ``role`` and ``metadata`` are your own labels; they come back on this
-        leg's events. ``answer_url`` runs your answer-URL app on this leg once
-        it connects. Every URL must be public ``https``. Pass the same
-        ``idempotency_key`` when you retry, so the phone is not dialed twice.
+        **``type="human"``: a call your own app controls.** No agent: this dials the first party
+        through the SBC call API, and you add the second person with :meth:`add_participant`.
+        ``from_`` is one of your org's numbers (E.164), else 400 ``from_not_owned``. ``to`` is an
+        E.164 number or a SIP URI. Returns a :class:`TelephonyCall` at once with
+        ``state="initiated"``; progress (``Ringing``, ``Answered``, ``Hangup``) arrives as events
+        at ``status_callback_url``. The call API must be switched on for your organization.
+        (``"human_call"``, the attach type's name, is accepted as another name for ``"human"``.)
 
-        Optional kwargs are sent only when set:
+        ``type`` is optional only so existing callers keep working: left out, an ``agent_id`` or
+        ``pipe_id`` makes an agent call and anything else a human call. Pass it always in new code.
+
+        ``role`` and ``metadata`` are your own labels; they come back on this leg's events.
+        ``answer_url`` runs your answer-URL app on this leg once it connects. Every URL must be
+        public ``https``. Pass the same ``idempotency_key`` when you retry, so the phone is not
+        dialed twice.
+
+        Optional leg kwargs are sent only when set:
 
         - ``record``: ``True`` forces recording; ``False`` hides the recording
           (if the global policy made one) from the API, so there are no recording
@@ -528,7 +610,63 @@ class CallsResource:
         - ``status_callback_events``: a list or comma string of ``mpc-state-changes``,
           ``participant-state-changes``, ``leg-state-changes``; omitted sends all.
         - ``end_mpc_on_exit``: this participant leaving ends the call (default false).
+
+        A contradiction raises ``ValueError`` before any request: ``type="agent"`` with no
+        ``agent_id`` / ``pipe_id``; ``type="human"`` with an agent argument (``agent_id``,
+        ``pipe_id``, ``instructions``, ``data``); or an agent call with human-call options
+        (``answer_url``, ``record``, ``idempotency_key``, ...). Both kinds raise
+        :class:`TelephonyAPIError` for a request the server refuses; branch on its ``code``.
         """
+        if not to:
+            raise ValueError("to is required")
+        # A blank id is no id: trim, so "  " cannot pass for an agent.
+        agent_id = (agent_id.strip() if isinstance(agent_id, str) else agent_id) or None
+        pipe_id = (pipe_id.strip() if isinstance(pipe_id, str) else pipe_id) or None
+        leg_options = {
+            "role": role,
+            "caller_name": caller_name,
+            "friendly_name": friendly_name,
+            "ring_timeout": ring_timeout,
+            "dial_music": dial_music,
+            "status_callback_url": status_callback_url,
+            "status_callback_method": status_callback_method,
+            "status_callback_format": status_callback_format,
+            "recording_callback_url": recording_callback_url,
+            "record": record,
+            "record_participant_track": record_participant_track,
+            "answer_url": answer_url,
+            "answer_method": answer_method,
+            "metadata": metadata,
+            "time_limit": time_limit,
+            "sip_headers": sip_headers,
+            "fallback_url": fallback_url,
+            "fallback_method": fallback_method,
+            "status_callback_events": status_callback_events,
+            "end_mpc_on_exit": end_mpc_on_exit,
+            "idempotency_key": idempotency_key,
+        }
+
+        kind = _call_type(type, agent_id, pipe_id, instructions, data)
+        if kind == "agent":
+            stray = [name for name, value in leg_options.items() if value is not None]
+            if stray:
+                raise ValueError(
+                    f"{', '.join(stray)} apply to a human call, not an agent call "
+                    "(drop them, or use type='human')"
+                )
+            body = _agent_call_body(
+                from_,
+                to,
+                agent_id=agent_id,
+                pipe_id=pipe_id,
+                instructions=instructions,
+                data=data,
+            )
+            resp = await _call(self._http.post(_AGENT_CALLS, json=body))
+            return Call(**unwrap_data(resp))  # type: ignore[arg-type]
+
+        if not from_:
+            raise ValueError("from_ is required for a human call")
         body = _leg_body(
             from_,
             to,
