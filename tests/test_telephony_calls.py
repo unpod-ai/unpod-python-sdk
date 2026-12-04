@@ -194,6 +194,35 @@ async def test_participant_limit_maps_to_api_error():
 
 
 @pytest.mark.anyio
+async def test_rate_limit_carries_retry_after():
+    req = httpx.Request("POST", "https://x.test/")
+    resp = httpx.Response(
+        429,
+        request=req,
+        headers={"Retry-After": "1"},
+        json={"error": "CPS limit reached", "code": "too_many_requests"},
+    )
+    http = _FakeHTTP(error=httpx.HTTPStatusError("429", request=req, response=resp))
+    with pytest.raises(TelephonyAPIError) as exc:
+        await TelephonyNamespace(http).calls.create("+911", "+914")
+    assert exc.value.status_code == 429
+    assert exc.value.code == "too_many_requests"
+    assert exc.value.message == "CPS limit reached"
+    assert exc.value.retry_after == 1.0
+
+
+@pytest.mark.anyio
+async def test_retry_after_absent_or_not_seconds_is_none():
+    for headers in ({}, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}):
+        req = httpx.Request("POST", "https://x.test/")
+        resp = httpx.Response(429, request=req, headers=headers, json={"error": "x"})
+        http = _FakeHTTP(error=httpx.HTTPStatusError("429", request=req, response=resp))
+        with pytest.raises(TelephonyAPIError) as exc:
+            await TelephonyNamespace(http).calls.create("+911", "+914")
+        assert exc.value.retry_after is None
+
+
+@pytest.mark.anyio
 async def test_api_error_from_backend_envelope():
     req = httpx.Request("GET", "https://x.test/")
     resp = httpx.Response(

@@ -405,7 +405,12 @@ fails), `status_callback_events` (which event groups to send),
   `invalid_url`. `dial_music` also accepts `"none"` (silence) or `"real"`
   (normal ringback).
 - `play_audio(file=...)` is refused through the hosted API; use `url=`.
-- A call holds two participants at most; a third `add_participant` → 409.
+- A call holds two participants; a third `add_participant` → 409
+  `participant_limit`, unless rooms are on for your org (see [Rooms](#rooms-preview)):
+  then more participants are dialled and the call moves into a room once a
+  second one answers. A call with a stream running keeps the 409.
+- `mute(call_id, leg)` is a real mute: the leg still hears everyone, nobody
+  hears it, and it keeps sending silence (no RTP gap for the far end).
 - `speak` → 503 `tts_unavailable` when text-to-speech is not configured.
 - `get_recording` → 409 while the recording is still being written; retry.
 
@@ -423,6 +428,43 @@ call = await calls.create(FROM, AGENT, idempotency_key=key)
 
 Attach your own ids to a leg with `metadata={"order_id": "4711"}`; they come
 back on that leg's events.
+
+## Rooms (preview)
+
+A room is a conference where phones, browsers and AI bots meet: the server
+mixes the audio and everyone hears everyone but themselves. Rooms are off by
+default; ask Unpod to switch them on for your org (conference: everyone talks,
+up to 50; webinar: 1-2 speakers and a listen-only audience). Otherwise every
+call raises `TelephonyAPIError` 403 `rooms_disabled`.
+
+```python
+rooms = client.telephony.rooms
+room = await rooms.create(name="standup")
+await rooms.add_phone(room.room_id, FROM, "+919811111111", member_id="alice")
+await rooms.add_bot(room.room_id, "wss://bot.example.com/ws", member_id="notes", role="listener")
+
+# A browser: mint a token server-side, hand it to the page
+tok = await rooms.create_token(room.room_id, "browser-1")
+# page: joinRoom({ joinUrl: tok.join_url, token: tok.token, iceServers: tok.ice_servers })
+
+await rooms.mute(room.room_id, "alice")          # still hears, not heard
+await rooms.hold(room.room_id, "alice")          # neither hears nor is heard
+await rooms.set_role(room.room_id, "notes", "speaker")
+rec = await rooms.start_recording(room.room_id, per_participant=True)
+await rooms.end(room.room_id)                     # hangs up phones, drops browsers and bots
+```
+
+- A phone member dials from one of your numbers (same rules, limits and call
+  record as `calls.create`); it joins when answered.
+- A bot member is a public `wss://`/`ws://` URL speaking the `<Stream>`
+  protocol; a `listener` bot only hears the room. The connection is signed
+  with your webhook secret (`X-Unpod-Signature`).
+- Browsers join with SuperSBC's browser SDK (`supersbc-room.js`); the token's
+  `join_url` goes through Unpod, and audio flows straight to the call server.
+- An answer URL can put an inbound or outbound call into a room by name:
+  `Response().multi_party_call("standup")` (`role="Listener"` for listen-only).
+  The room is created on the first join.
+- Another org's room id answers 404.
 
 ## Inbound calls (preview)
 
@@ -654,6 +696,16 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 | `calls.download_recording(call_id, path)` *(0.7.0)* | `pathlib.Path` |
 | `calls.get_recording(call_id)` | `Recording` |
 | `calls.end(call_id)` / `calls.hangup(call_id, *, reason=, code=)` | `None` |
+| `rooms.create(*, name=, max_members=, webinar_speakers=, empty_timeout_secs=, mode=)` | `Room` |
+| `rooms.list(*, name=)` / `rooms.get(room_id)` | `list[Room]` / `Room` |
+| `rooms.add_phone(room_id, from_, to, *, member_id=, role=, ring_timeout=, status_callback_url=, metadata=, idempotency_key=)` | `RoomMemberAdded` |
+| `rooms.add_bot(room_id, url, *, member_id=, role=, content_type=, extra_headers=)` | `RoomMemberAdded` |
+| `rooms.remove_member(room_id, member_id)` | `None` |
+| `rooms.mute` / `unmute` / `hold` / `unhold(room_id, member_id)` | `None` |
+| `rooms.set_role(room_id, member_id, role)` | `None` |
+| `rooms.create_token(room_id, member_id, *, role=, ttl_secs=)` | `RoomToken` |
+| `rooms.start_recording(room_id, *, per_participant=)` / `rooms.stop_recording(room_id)` | `RoomRecording` / `None` |
+| `rooms.end(room_id)` | `None` |
 | `inbound.set_did(number, config)` / `inbound.get_did(number)` | `InboundConfig` |
 | `inbound.set_trunk(name, config)` / `inbound.get_trunk(name)` | `InboundConfig` |
 | `webhook_secret.get()` / `webhook_secret.rotate()` | `WebhookSecret` |
