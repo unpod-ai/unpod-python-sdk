@@ -686,12 +686,14 @@ class CallsResource:
     ) -> Leg:
         """Dial a second person into the call; they are bridged when they answer.
 
-        Takes the same options as :meth:`create`. A call holds two participants;
-        a third raises :class:`TelephonyAPIError` 409 ``participant_limit``,
-        unless rooms are on for your org: then more participants are dialled
-        (up to the room size) and, once a second one answers, the call and its
-        participants move into a room where everyone hears everyone. A call
-        with a stream running keeps the 409.
+        Takes the same options as :meth:`create`. A call holds two participants.
+        For a third, rooms must be on for your org: then more participants are
+        dialled (up to the room size) and, once a second one answers, the call
+        and its participants move into a room where everyone hears everyone.
+        A refused extra participant raises :class:`TelephonyAPIError` with the
+        reason in ``code``: 403 ``rooms_disabled`` (rooms are off for your org),
+        409 ``stream_active`` (stop the call's stream first) or 409
+        ``participant_limit`` (the room is full).
 
         Optional kwargs are sent only when set:
 
