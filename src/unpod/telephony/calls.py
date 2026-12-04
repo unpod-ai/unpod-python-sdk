@@ -137,16 +137,40 @@ class TelephonyAPIError(Exception):
     (``bad_request``, ``not_found``, ``conflict``, ``participant_limit``,
     ``not_supported``, ``tts_unavailable``, ``rate_limited`` ...). Branch on it,
     not on ``message``. ``code`` is ``None`` when the body had no code.
+
+    ``retry_after`` is the response's ``Retry-After`` in seconds, when it sent
+    one: a ``429`` (the org's call or calls-per-second limit, ``message``
+    "channel limit reached" / "CPS limit reached") or a ``503`` (node at
+    capacity). Wait that long before sending the request again.
     """
 
     def __init__(
-        self, status_code: int, code: str | None, message: str, body: Any = None
+        self,
+        status_code: int,
+        code: str | None,
+        message: str,
+        body: Any = None,
+        *,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(f"{status_code} {code or 'error'}: {message}")
         self.status_code = status_code
         self.code = code
         self.message = message
         self.body = body
+        self.retry_after = retry_after
+
+
+def _retry_after_secs(value: str | None) -> float | None:
+    """``Retry-After`` in seconds; ``None`` when absent or not a number of
+    seconds (the HTTP-date form is not used by the call API)."""
+    if not value:
+        return None
+    try:
+        secs = float(value.strip())
+    except ValueError:
+        return None
+    return secs if secs >= 0 else None
 
 
 def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
@@ -176,7 +200,13 @@ def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
             or detail
             or message
         )
-    return TelephonyAPIError(resp.status_code, code, message, body)
+    return TelephonyAPIError(
+        resp.status_code,
+        code,
+        message,
+        body,
+        retry_after=_retry_after_secs(resp.headers.get("Retry-After")),
+    )
 
 
 async def _call(coro: Any) -> Any:

@@ -11,6 +11,7 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 ### Added
 - Preview: multi-party rooms, `client.telephony.rooms` (needs rooms switched on for the org and an Unpod backend with the rooms routes). `create`, `list`, `get`, `end`; members `add_phone`, `add_bot`, `remove_member`, `mute` / `unmute`, `hold` / `unhold`, `set_role`; `create_token` for browsers (`RoomToken` with `join_url` and TURN `ice_servers`); `start_recording` / `stop_recording`. Models `Room`, `RoomMember`, `RoomMemberAdded`, `RoomToken`, `RoomRecording`. `TelephonyAPIError` 403 `rooms_disabled` when rooms are off.
 - `AnswerResponse.multi_party_call(name, *, role=)`: an answer URL puts the call into the org's room `name` (`<MultiPartyCall>`).
+- `TelephonyAPIError.retry_after`: the response's `Retry-After` in seconds (else `None`). A `429` from `calls.create` / `calls.add_participant` (the org's call limit, message "channel limit reached", or its calls-per-second limit, message "CPS limit reached") and a `503` at node capacity carry it; wait that long before retrying. Needs an Unpod backend that passes the header through.
 
 ### Changed
 - Docs only: `calls.add_participant` takes more than two participants when rooms are on for the org (the call moves into a room; before, a third was always 409), and `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
