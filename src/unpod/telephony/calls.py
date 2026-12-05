@@ -6,7 +6,8 @@ text, transfer, send DTMF, record. These are NOT the AI-agent calls at
 
 Words used here:
 
-- call: one conversation (``call_id``), at most two participants
+- call: one conversation (``call_id``); two participants, or more when rooms
+  are on for your org (the call then moves into a room, see ``rooms.py``)
 - leg: one participant's phone connection in a call (``leg_id``)
 - ``from_``: caller ID, must be one of your org's numbers
 - ``to``: an E.164 number or a SIP URI
@@ -43,6 +44,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from unpod.management._http import AsyncHTTPClient, unwrap_data
+from unpod.models import Call
 
 # ── routes ───────────────────────────────────────────────────────────────────
 
@@ -82,6 +84,18 @@ CALL_API_PATHS: dict[str, str] = {
     "get_did_inbound": "/sbc/v1/dids/{number}/inbound",
     "set_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
     "get_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
+    "create_room": "/sbc/v1/rooms",
+    "list_rooms": "/sbc/v1/rooms",
+    "get_room": "/sbc/v1/rooms/{room_id}",
+    "end_room": "/sbc/v1/rooms/{room_id}",
+    "add_member": "/sbc/v1/rooms/{room_id}/members",
+    "remove_member": "/sbc/v1/rooms/{room_id}/members/{member_id}",
+    "mute_member": "/sbc/v1/rooms/{room_id}/members/{member_id}/mute",
+    "hold_member": "/sbc/v1/rooms/{room_id}/members/{member_id}/hold",
+    "set_member_role": "/sbc/v1/rooms/{room_id}/members/{member_id}/role",
+    "create_room_token": "/sbc/v1/rooms/{room_id}/tokens",
+    "start_room_recording": "/sbc/v1/rooms/{room_id}/recording",
+    "stop_room_recording": "/sbc/v1/rooms/{room_id}/recording",
     "get_webhook_secret": "/sbc/webhook-secret",
     "reveal_webhook_secret": "/sbc/webhook-secret/reveal",
     "rotate_webhook_secret": "/sbc/webhook-secret/rotate",
@@ -124,16 +138,40 @@ class TelephonyAPIError(Exception):
     (``bad_request``, ``not_found``, ``conflict``, ``participant_limit``,
     ``not_supported``, ``tts_unavailable``, ``rate_limited`` ...). Branch on it,
     not on ``message``. ``code`` is ``None`` when the body had no code.
+
+    ``retry_after`` is the response's ``Retry-After`` in seconds, when it sent
+    one: a ``429`` (the org's call or calls-per-second limit, ``message``
+    "channel limit reached" / "CPS limit reached") or a ``503`` (node at
+    capacity). Wait that long before sending the request again.
     """
 
     def __init__(
-        self, status_code: int, code: str | None, message: str, body: Any = None
+        self,
+        status_code: int,
+        code: str | None,
+        message: str,
+        body: Any = None,
+        *,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(f"{status_code} {code or 'error'}: {message}")
         self.status_code = status_code
         self.code = code
         self.message = message
         self.body = body
+        self.retry_after = retry_after
+
+
+def _retry_after_secs(value: str | None) -> float | None:
+    """``Retry-After`` in seconds; ``None`` when absent or not a number of
+    seconds (the HTTP-date form is not used by the call API)."""
+    if not value:
+        return None
+    try:
+        secs = float(value.strip())
+    except ValueError:
+        return None
+    return secs if secs >= 0 else None
 
 
 def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
@@ -163,7 +201,13 @@ def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
             or detail
             or message
         )
-    return TelephonyAPIError(resp.status_code, code, message, body)
+    return TelephonyAPIError(
+        resp.status_code,
+        code,
+        message,
+        body,
+        retry_after=_retry_after_secs(resp.headers.get("Retry-After")),
+    )
 
 
 async def _call(coro: Any) -> Any:
@@ -196,7 +240,7 @@ class Leg(BaseModel):
 
 
 class TelephonyCall(BaseModel):
-    """A call you control, with up to two legs (participants)."""
+    """A call you control and its legs (participants): two, or more in a room."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -352,6 +396,70 @@ def _status_events_str(value: str | Sequence[str]) -> str:
     return ",".join(items)
 
 
+#: The agent-call route. It lives on the speech plane, addressed from the host root like every
+#: other backend-core ``/api/`` path (``AsyncHTTPClient._url`` keeps it off the telephony base).
+_AGENT_CALLS = "/api/v2/platform/speech/v1/calls"
+
+#: What ``type=`` accepts for ``calls.create``. ``"human"`` is a call your own app controls (the SBC call
+#: API); ``"agent"`` is an agent call (the speech route). ``"human_call"`` is the attach type's name for
+#: the same idea and is accepted as an alias.
+_CALL_TYPES = {"agent": "agent", "human": "human", "human_call": "human"}
+
+
+def _call_type(
+    type: str | None,
+    agent_id: str | None,
+    pipe_id: str | None,
+    instructions: str | None,
+    data: dict[str, Any] | None,
+) -> str:
+    """``"agent"`` or ``"human"``, and every contradiction raises before any request.
+
+    An explicit ``type`` decides. Left out, it is inferred the way it always was: an agent id (or pipe
+    id) means an agent call, anything else a human call, so existing ``calls.create(from_, to)`` callers
+    are unchanged.
+    """
+    if type is None:
+        kind = "agent" if (agent_id or pipe_id) else "human"
+    else:
+        kind = _CALL_TYPES.get(type.strip().lower()) if isinstance(type, str) else None
+        if kind is None:
+            raise ValueError(f"type must be 'agent' or 'human', got {type!r}")
+    if kind == "agent":
+        if not (agent_id or pipe_id):
+            raise ValueError("type='agent' needs agent_id (or pipe_id)")
+    elif agent_id or pipe_id or instructions is not None or data is not None:
+        raise ValueError(
+            "a human call has no agent: drop agent_id, pipe_id, instructions and data, "
+            "or use type='agent'"
+        )
+    return kind
+
+
+def _agent_call_body(
+    from_: str | None,
+    to: str,
+    *,
+    agent_id: str | None,
+    pipe_id: str | None,
+    instructions: str | None,
+    data: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """The body of an agent call. The agent route names the numbers ``to_number`` / ``from_number``."""
+    body: dict[str, Any] = {"to_number": to}
+    if from_ is not None:
+        body["from_number"] = from_
+    if agent_id:
+        body["agent_id"] = agent_id
+    if pipe_id:
+        body["pipe_id"] = pipe_id
+    if instructions is not None:
+        body["instructions"] = instructions
+    if data is not None:
+        body["data"] = data
+    return body
+
+
 def _leg_body(
     from_: str,
     to: str,
@@ -475,9 +583,14 @@ class CallsResource:
 
     async def create(
         self,
-        from_: str,
-        to: str,
+        from_: str | None = None,
+        to: str | None = None,
         *,
+        type: Literal["agent", "human"] | None = None,
+        agent_id: str | None = None,
+        pipe_id: str | None = None,
+        instructions: str | None = None,
+        data: dict[str, Any] | None = None,
         role: str | None = None,
         caller_name: str | None = None,
         friendly_name: str | None = None,
@@ -499,21 +612,33 @@ class CallsResource:
         status_callback_events: str | Sequence[str] | None = None,
         end_mpc_on_exit: bool | None = None,
         idempotency_key: str | None = None,
-    ) -> TelephonyCall:
-        """Start a call by dialing the first participant.
+    ) -> TelephonyCall | Call:
+        """Start a call. The one way to start a call; ``type`` says which kind.
 
-        ``from_`` is one of your org's numbers (E.164), else 400
-        ``from_not_owned``. ``to`` is an E.164 number or a SIP URI. Returns at
-        once with ``state="initiated"``; progress (``Ringing``, ``Answered``,
-        ``Hangup``) arrives as events at ``status_callback_url``. Add the second
-        person with :meth:`add_participant`.
+        **``type="agent"``: an agent call.** Pass ``agent_id`` (your supervoice agent) or ``pipe_id``.
+        Supervoice dials ``to`` and the agent talks; the agent's ``dispatch_mode`` picks LiveKit or
+        the SBC. ``from_`` is optional (the platform picks one of your numbers). ``instructions``
+        and ``data`` are passed to the agent. This goes through the agent route and returns a
+        :class:`~unpod.models.Call` in its queued state, not call completion; read ``status`` and
+        ``call_id``.
 
-        ``role`` and ``metadata`` are your own labels; they come back on this
-        leg's events. ``answer_url`` runs your answer-URL app on this leg once
-        it connects. Every URL must be public ``https``. Pass the same
-        ``idempotency_key`` when you retry, so the phone is not dialed twice.
+        **``type="human"``: a call your own app controls.** No agent: this dials the first party
+        through the SBC call API, and you add the second person with :meth:`add_participant`.
+        ``from_`` is one of your org's numbers (E.164), else 400 ``from_not_owned``. ``to`` is an
+        E.164 number or a SIP URI. Returns a :class:`TelephonyCall` at once with
+        ``state="initiated"``; progress (``Ringing``, ``Answered``, ``Hangup``) arrives as events
+        at ``status_callback_url``. The call API must be switched on for your organization.
+        (``"human_call"``, the attach type's name, is accepted as another name for ``"human"``.)
 
-        Optional kwargs are sent only when set:
+        ``type`` is optional only so existing callers keep working: left out, an ``agent_id`` or
+        ``pipe_id`` makes an agent call and anything else a human call. Pass it always in new code.
+
+        ``role`` and ``metadata`` are your own labels; they come back on this leg's events.
+        ``answer_url`` runs your answer-URL app on this leg once it connects. Every URL must be
+        public ``https``. Pass the same ``idempotency_key`` when you retry, so the phone is not
+        dialed twice.
+
+        Optional leg kwargs are sent only when set:
 
         - ``record``: ``True`` forces recording; ``False`` hides the recording
           (if the global policy made one) from the API, so there are no recording
@@ -528,7 +653,63 @@ class CallsResource:
         - ``status_callback_events``: a list or comma string of ``mpc-state-changes``,
           ``participant-state-changes``, ``leg-state-changes``; omitted sends all.
         - ``end_mpc_on_exit``: this participant leaving ends the call (default false).
+
+        A contradiction raises ``ValueError`` before any request: ``type="agent"`` with no
+        ``agent_id`` / ``pipe_id``; ``type="human"`` with an agent argument (``agent_id``,
+        ``pipe_id``, ``instructions``, ``data``); or an agent call with human-call options
+        (``answer_url``, ``record``, ``idempotency_key``, ...). Both kinds raise
+        :class:`TelephonyAPIError` for a request the server refuses; branch on its ``code``.
         """
+        if not to:
+            raise ValueError("to is required")
+        # A blank id is no id: trim, so "  " cannot pass for an agent.
+        agent_id = (agent_id.strip() if isinstance(agent_id, str) else agent_id) or None
+        pipe_id = (pipe_id.strip() if isinstance(pipe_id, str) else pipe_id) or None
+        leg_options = {
+            "role": role,
+            "caller_name": caller_name,
+            "friendly_name": friendly_name,
+            "ring_timeout": ring_timeout,
+            "dial_music": dial_music,
+            "status_callback_url": status_callback_url,
+            "status_callback_method": status_callback_method,
+            "status_callback_format": status_callback_format,
+            "recording_callback_url": recording_callback_url,
+            "record": record,
+            "record_participant_track": record_participant_track,
+            "answer_url": answer_url,
+            "answer_method": answer_method,
+            "metadata": metadata,
+            "time_limit": time_limit,
+            "sip_headers": sip_headers,
+            "fallback_url": fallback_url,
+            "fallback_method": fallback_method,
+            "status_callback_events": status_callback_events,
+            "end_mpc_on_exit": end_mpc_on_exit,
+            "idempotency_key": idempotency_key,
+        }
+
+        kind = _call_type(type, agent_id, pipe_id, instructions, data)
+        if kind == "agent":
+            stray = [name for name, value in leg_options.items() if value is not None]
+            if stray:
+                raise ValueError(
+                    f"{', '.join(stray)} apply to a human call, not an agent call "
+                    "(drop them, or use type='human')"
+                )
+            body = _agent_call_body(
+                from_,
+                to,
+                agent_id=agent_id,
+                pipe_id=pipe_id,
+                instructions=instructions,
+                data=data,
+            )
+            resp = await _call(self._http.post(_AGENT_CALLS, json=body))
+            return Call(**unwrap_data(resp))  # type: ignore[arg-type]
+
+        if not from_:
+            raise ValueError("from_ is required for a human call")
         body = _leg_body(
             from_,
             to,
@@ -643,8 +824,12 @@ class CallsResource:
     ) -> Leg:
         """Dial a second person into the call; they are bridged when they answer.
 
-        Takes the same options as :meth:`create`. A call holds at most two
-        participants; a third raises :class:`TelephonyAPIError` 409.
+        Takes the same options as :meth:`create`. A call holds two participants;
+        a third raises :class:`TelephonyAPIError` 409 ``participant_limit``,
+        unless rooms are on for your org: then more participants are dialled
+        (up to the room size) and, once a second one answers, the call and its
+        participants move into a room where everyone hears everyone. A call
+        with a stream running keeps the 409.
 
         Optional kwargs are sent only when set:
 
@@ -854,9 +1039,12 @@ class CallsResource:
         return data.get("leg_id", "") if isinstance(data, dict) else ""
 
     async def mute(self, call_id: str, leg: Literal["caller", "callee"]) -> None:
-        """Stop sending ``leg``'s audio to the other side.
+        """Mute ``leg``: it still hears everyone, nobody hears it (the other
+        party, a stream bot, added participants, the recording). The leg keeps
+        sending silence, so the far end sees no RTP gap. Lasts through hold and
+        a warm transfer until :meth:`unmute`.
 
-        ``409`` until the call's media is up (answered and negotiated).
+        ``409`` until the call is answered.
         """
         if leg not in ("caller", "callee"):
             raise ValueError('leg must be "caller" or "callee"')

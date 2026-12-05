@@ -130,7 +130,7 @@ class AsyncClient:
         # happen (/api/v2/platform + /speech/v1/analytics).
         self.analytics = AnalyticsResource(self._platform_http)
         self.trunks = TrunksResource(self._http)
-        self.numbers = NumbersResource(self._http)
+        self.numbers = NumbersResource(self._http, telephony=self.telephony)
         self.agents = AgentsNamespace(self._http)
         # The words an agent hears and says. Same plane as agents: an agent's
         # ``domain`` tag and the dictionary it names have to be written through
@@ -312,6 +312,12 @@ class _SyncTelephonyNamespace:
         self.calls = _SyncResource(async_ns.calls)
         self.inbound = _SyncResource(async_ns.inbound)
         self.webhook_secret = _SyncResource(async_ns.webhook_secret)
+
+    def attach(self, *args: Any, **kwargs: Any) -> Any:
+        return _run_blocking(self._async.attach(*args, **kwargs))
+
+    def detach(self, *args: Any, **kwargs: Any) -> Any:
+        return _run_blocking(self._async.detach(*args, **kwargs))
 
     def overview(self) -> Any:
         return _run_blocking(self._async.overview())
