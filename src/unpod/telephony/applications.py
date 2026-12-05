@@ -212,7 +212,18 @@ def _body(
 
 
 def _item(application_id: int | str) -> str:
-    return f"{_APPLICATIONS}{application_id}/"
+    """The item URL; ``ValueError`` before any request when the id is not a whole number."""
+    if isinstance(application_id, bool):
+        raise ValueError(f"application_id must be a whole number, got {application_id!r}")
+    try:
+        number = int(application_id)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"application_id must be a whole number, got {application_id!r}"
+        ) from None
+    if number < 1:
+        raise ValueError(f"application_id must be a whole number, got {application_id!r}")
+    return f"{_APPLICATIONS}{number}/"
 
 
 # ── resource ─────────────────────────────────────────────────────────────────

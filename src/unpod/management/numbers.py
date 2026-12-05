@@ -199,6 +199,18 @@ class NumbersResource:
                 bridge_slug=bridge_slug,
                 region=region,
             )
+        # A list, or an E.164 number, with a second argument that is not a type is a
+        # misspelt type, not an old-form agent id: refuse it instead of attaching to an
+        # agent named after the typo.
+        if (
+            number is None
+            and isinstance(type, str)
+            and (not isinstance(target, str) or target.startswith("+"))
+        ):
+            raise ValueError(
+                f"type must be one of {sorted(ATTACH_TYPES)}, got {type!r}. "
+                "(To use the old form with an E.164 number, pass agent_id= by keyword.)"
+            )
         # Old form: attach(number_id, agent_id, number=None).
         legacy_agent = type if type is not None else agent_id
         if legacy_agent is None or not isinstance(target, str) or not target:

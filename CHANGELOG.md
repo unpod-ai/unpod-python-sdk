@@ -20,6 +20,7 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ### Changed
 - Docs only: `calls.add_participant` takes more than two participants when rooms are on for the org (the call moves into a room; before, a third was always 409), and `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
+- Checks before any request (found testing 0.7.2.dev1): `client.numbers.attach(numbers, "foo")` with an unknown `type` and an E.164 number or list now raises `ValueError` instead of attaching to an agent named `foo` (pass `agent_id=` by keyword for the old form with an E.164 number). `client.telephony.numbers.attach` raises `ValueError` for an unknown `attach_type`, for `attach_type="pipeline"` without `pipe_id`, and for `attach_type="human_call"` with an agent. Every `client.telephony.applications` call raises `ValueError` when `application_id` is not a whole number (`applications.get("abc")` used to reach the server and return an HTML 404).
 
 ## [0.7.2] - 2026-12-03
 

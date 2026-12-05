@@ -504,3 +504,26 @@ def test_the_blocking_client_exposes_the_common_numbers_methods():
 
     client = Client(api_key="sk_x", base_url="https://h.example/platform")
     assert callable(client.numbers.attach) and callable(client.numbers.detach)
+
+
+# ── a misspelt type no longer attaches to an agent named after it (UNPOD-1126) ──
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", [NUM, [NUM, "+918069760250"]])
+async def test_unknown_type_with_numbers_raises_instead_of_old_form(target):
+    numbers, _ns_http, speech = _numbers()
+    with pytest.raises(ValueError, match="type must be one of"):
+        await numbers.attach(target, "foo")
+    assert not speech.calls
+
+
+@pytest.mark.anyio
+async def test_telephony_numbers_attach_pipeline_needs_pipe_id():
+    ns, http = _ns()
+    with pytest.raises(ValueError, match="pipe_id"):
+        await ns.numbers.attach(NUM, attach_type="pipeline", agent_id="agt_1")
+    with pytest.raises(ValueError, match="attach_type must be one of"):
+        await ns.numbers.attach(NUM, attach_type="foo", agent_id="agt_1")
+    with pytest.raises(ValueError, match="human_call"):
+        await ns.numbers.attach(NUM, attach_type="human_call", agent_id="agt_1")

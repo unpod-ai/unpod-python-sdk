@@ -265,6 +265,10 @@ ATTACH_TYPES: dict[str, str] = {
 }
 
 
+#: ``attach_type`` values the older ``client.telephony.numbers.attach`` sends to the server.
+_OLD_ATTACH_TYPES = frozenset({"agent", "pipeline", "human_call", "application"})
+
+
 def _required_numbers(numbers: str | Sequence[str]) -> list[str]:
     """``numbers`` as a list of non-blank strings, else ``ValueError`` (used by the new attach and detach)."""
     items = (
@@ -396,6 +400,17 @@ class NumbersResource:
                 )
         elif attach_type == "application":
             raise ValueError("attach_type='application' needs application_id")
+        if attach_type is not None and attach_type not in _OLD_ATTACH_TYPES:
+            raise ValueError(
+                f"attach_type must be one of {sorted(_OLD_ATTACH_TYPES)}, got {attach_type!r}"
+            )
+        if attach_type == "pipeline" and not pipe_id:
+            raise ValueError(
+                "attach_type='pipeline' needs pipe_id; to attach a supervoice agent use "
+                "client.telephony.attach(numbers, 'agent', agent_id=...)"
+            )
+        if attach_type == "human_call" and (agent_id is not None or pipe_id is not None):
+            raise ValueError("a human_call number has no agent: omit agent_id and pipe_id")
         body: dict = {"numbers": _as_number_list(numbers)}
         if agent_id is not None:
             body["agent_id"] = agent_id
