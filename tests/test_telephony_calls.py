@@ -1000,3 +1000,136 @@ async def test_download_recording_404_leaves_no_file(tmp_path):
         )
     assert exc.value.status_code == 404 and "record=false" in exc.value.message
     assert list(tmp_path.iterdir()) == []
+
+
+def _err(status, headers=None, body=None):
+    req = httpx.Request("POST", "https://x.test/")
+    resp = httpx.Response(status, request=req, headers=headers or {}, json=body or {})
+    return httpx.HTTPStatusError(str(status), request=req, response=resp)
+
+
+async def _create_error(exc):
+    with pytest.raises(TelephonyAPIError) as info:
+        await TelephonyNamespace(_FakeHTTP(error=exc)).calls.create("+911", "+914")
+    return info.value
+
+
+@pytest.mark.anyio
+async def test_window_full_429_typed_fields():
+    e = await _create_error(
+        _err(
+            429,
+            {
+                "Retry-After": "4",
+                "X-RateLimit-Limit": "75",
+                "X-RateLimit-Remaining": "0",
+                "X-Channels-Free": "12",
+            },
+            {
+                "code": "too_many_requests",
+                "error": "rate limit reached: 75/75 calls in the last 10 s",
+                "limit": "calls_per_window",
+                "limit_value": 75,
+                "window_secs": 10,
+                "retry_after_s": 4,
+            },
+        )
+    )
+    assert (e.status_code, e.code, e.limit) == (
+        429,
+        "too_many_requests",
+        "calls_per_window",
+    )
+    assert (e.limit_value, e.window_secs) == (75, 10)
+    assert e.retry_after == 4.0
+    assert (e.rate_limit, e.rate_limit_remaining, e.channels_free) == (75, 0, 12)
+    assert e.channels_total is None and e.queued is None
+
+
+@pytest.mark.anyio
+async def test_channels_full_403_typed_fields():
+    e = await _create_error(
+        _err(
+            403,
+            {
+                "X-RateLimit-Limit": "75",
+                "X-RateLimit-Remaining": "5",
+                "X-Channels-Free": "0",
+            },
+            {
+                "code": "forbidden",
+                "error": "channel limit reached",
+                "channels_total": 250,
+                "channels_live": 240,
+                "queued": 10,
+            },
+        )
+    )
+    assert (e.status_code, e.code, e.message) == (
+        403,
+        "forbidden",
+        "channel limit reached",
+    )
+    assert (e.channels_total, e.channels_live, e.queued) == (250, 240, 10)
+    assert e.channels_free == 0 and e.rate_limit_remaining == 5
+    assert e.retry_after is None and e.limit is None
+
+
+@pytest.mark.anyio
+async def test_node_capacity_503_retry_after_only():
+    e = await _create_error(
+        _err(
+            503,
+            {"Retry-After": "2"},
+            {"code": "node_capacity", "error": "node at capacity"},
+        )
+    )
+    assert (e.status_code, e.code, e.retry_after) == (503, "node_capacity", 2.0)
+    assert e.rate_limit is None and e.channels_free is None and e.limit is None
+
+
+@pytest.mark.anyio
+async def test_old_style_429_has_no_window_fields():
+    e = await _create_error(
+        _err(
+            429,
+            {"Retry-After": "1"},
+            {"code": "too_many_requests", "error": "CPS limit reached"},
+        )
+    )
+    assert e.retry_after == 1.0
+    for name in (
+        "rate_limit",
+        "rate_limit_remaining",
+        "channels_free",
+        "limit",
+        "limit_value",
+        "window_secs",
+        "channels_total",
+        "channels_live",
+        "queued",
+    ):
+        assert getattr(e, name) is None, name
+
+
+@pytest.mark.anyio
+async def test_non_numeric_headers_are_none():
+    e = await _create_error(_err(429, {"X-RateLimit-Limit": "abc"}, {"error": "x"}))
+    assert e.rate_limit is None
+
+
+@pytest.mark.anyio
+async def test_create_queued_response_parsed():
+    queued = {"call_id": "c9", "state": "queued", "queue_position": 3}
+    http = _FakeHTTP({("POST", _p("create_call")): queued})
+    call = await TelephonyNamespace(http).calls.create("+911", "+912")
+    assert call.state == "queued" and call.queue_position == 3
+
+
+@pytest.mark.anyio
+async def test_create_initiated_has_no_queue_position():
+    http = _FakeHTTP(
+        {("POST", _p("create_call")): {"call_id": "c1", "state": "initiated"}}
+    )
+    call = await TelephonyNamespace(http).calls.create("+911", "+912")
+    assert call.state == "initiated" and call.queue_position is None

@@ -211,7 +211,7 @@ async def main() -> None:
     async with AsyncClient() as client:
         calls = client.telephony.calls
 
-        # 1. Dial the first person. Returns at once with state "initiated";
+        # 1. Dial the first person. Returns at once with state "initiated" (or "queued", see below);
         #    progress arrives as events at status_callback_url.
         call = await calls.create(
             FROM,
@@ -455,7 +455,14 @@ Common `TelephonyAPIError.code` values:
 | `not_found` | 404 | Wrong `call_id`, or the call belongs to another org |
 | `participant_limit` / `conflict` | 409 | A call holds two participants; or the recording is not ready yet |
 | `tts_unavailable` | 503 | Text-to-speech is not configured; use `play_audio` |
-| `rate_limited` | 429 | Slow down and retry |
+| `too_many_requests` | 429 | Call window full (`e.limit == "calls_per_window"`, see `limit_value`, `window_secs`) or the org's CPS limit; wait `e.retry_after` seconds and retry |
+| `forbidden` ("channel limit reached") | 403 | Org channels full (`e.channels_total`, `e.channels_live`, `e.queued`); no `Retry-After`, retry when a call ends |
+| `node_capacity` | 503 | Node at capacity or stopping; retry after `e.retry_after` |
+
+Rate-limit headers surface as `e.rate_limit`, `e.rate_limit_remaining` and
+`e.channels_free` (`None` when absent). When the org's call window is full but
+there is room to wait, `calls.create` succeeds with `call.state == "queued"` and
+`call.queue_position`; the call dials when its turn comes.
 
 ```python
 import httpx

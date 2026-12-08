@@ -139,9 +139,23 @@ class TelephonyAPIError(Exception):
     not on ``message``. ``code`` is ``None`` when the body had no code.
 
     ``retry_after`` is the response's ``Retry-After`` in seconds, when it sent
-    one: a ``429`` (the org's call or calls-per-second limit, ``message``
-    "channel limit reached" / "CPS limit reached") or a ``503`` (node at
-    capacity). Wait that long before sending the request again.
+    one; wait that long before sending the request again. Which error it is:
+
+    - ``429`` ``too_many_requests``: the org's call window is full (``limit``
+      ``calls_per_window``, with ``limit_value``, ``window_secs``), or, for an
+      org without a window, its calls-per-second limit ("CPS limit reached").
+    - ``403`` ``forbidden``, message "channel limit reached": the org's
+      channels are full (``channels_total``, ``channels_live``, ``queued``).
+      No ``Retry-After``.
+    - ``503`` ``node_capacity``: the node is at capacity or stopping.
+
+    Branch on ``code`` / ``limit``, not on ``message``.
+
+    Optional typed fields, ``None`` when the response did not carry them. From
+    the headers: ``rate_limit`` (``X-RateLimit-Limit``), ``rate_limit_remaining``
+    (``X-RateLimit-Remaining``), ``channels_free`` (``X-Channels-Free``). From
+    the body: ``limit``, ``limit_value``, ``window_secs``, ``channels_total``,
+    ``channels_live``, ``queued``.
     """
 
     def __init__(
@@ -152,6 +166,15 @@ class TelephonyAPIError(Exception):
         body: Any = None,
         *,
         retry_after: float | None = None,
+        rate_limit: int | None = None,
+        rate_limit_remaining: int | None = None,
+        channels_free: int | None = None,
+        limit: str | None = None,
+        limit_value: int | None = None,
+        window_secs: int | None = None,
+        channels_total: int | None = None,
+        channels_live: int | None = None,
+        queued: int | None = None,
     ) -> None:
         super().__init__(f"{status_code} {code or 'error'}: {message}")
         self.status_code = status_code
@@ -159,6 +182,31 @@ class TelephonyAPIError(Exception):
         self.message = message
         self.body = body
         self.retry_after = retry_after
+        self.rate_limit = rate_limit
+        self.rate_limit_remaining = rate_limit_remaining
+        self.channels_free = channels_free
+        self.limit = limit
+        self.limit_value = limit_value
+        self.window_secs = window_secs
+        self.channels_total = channels_total
+        self.channels_live = channels_live
+        self.queued = queued
+
+
+def _int_or_none(value: Any) -> int | None:
+    """An int from a header string or a JSON number; ``None`` otherwise."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
 
 
 def _retry_after_secs(value: str | None) -> float | None:
@@ -200,12 +248,23 @@ def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
             or detail
             or message
         )
+    fields = body if isinstance(body, dict) else {}
+    limit = fields.get("limit")
     return TelephonyAPIError(
         resp.status_code,
         code,
         message,
         body,
         retry_after=_retry_after_secs(resp.headers.get("Retry-After")),
+        rate_limit=_int_or_none(resp.headers.get("X-RateLimit-Limit")),
+        rate_limit_remaining=_int_or_none(resp.headers.get("X-RateLimit-Remaining")),
+        channels_free=_int_or_none(resp.headers.get("X-Channels-Free")),
+        limit=limit if isinstance(limit, str) else None,
+        limit_value=_int_or_none(fields.get("limit_value")),
+        window_secs=_int_or_none(fields.get("window_secs")),
+        channels_total=_int_or_none(fields.get("channels_total")),
+        channels_live=_int_or_none(fields.get("channels_live")),
+        queued=_int_or_none(fields.get("queued")),
     )
 
 
@@ -244,7 +303,9 @@ class TelephonyCall(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     call_id: str
-    state: str | None = None  # initiated, ringing, talking, ended
+    # initiated, queued (waiting in the org's call window), ringing, talking, ended
+    state: str | None = None
+    queue_position: int | None = None  # set while state is "queued"
     direction: str | None = None
     legs: list[Leg] = Field(default_factory=list)
     metadata: dict[str, str] = Field(default_factory=dict)
@@ -547,7 +608,8 @@ class CallsResource:
 
         ``from_`` is one of your org's numbers (E.164), else 400
         ``from_not_owned``. ``to`` is an E.164 number or a SIP URI. Returns at
-        once with ``state="initiated"``; progress (``Ringing``, ``Answered``,
+        once with ``state="initiated"``, or ``state="queued"`` (and ``queue_position``)
+        when the org's call window is full and the call waits its turn; progress (``Ringing``, ``Answered``,
         ``Hangup``) arrives as events at ``status_callback_url``. Add the second
         person with :meth:`add_participant`.
 
