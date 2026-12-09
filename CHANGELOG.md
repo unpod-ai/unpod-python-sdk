@@ -9,6 +9,7 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 ## [Unreleased]
 
 ### Added
+- `client.telephony.calls.connect(from_, to, caller_id, ...)`: connect two numbers in one call (like Exotel `Calls/connect`): dials `from_`, then `to` once it answers, and bridges them. Options: `ring_timeout`, `to_ring_timeout`, `time_limit`, `wait_url`, `record`, `recording_callback_url`, `stream_url` + `stream_begin`, `start_playback_to` + `start_playback_url`, `to_failed_playback_url`, status callbacks, `metadata`, `custom_field`, `caller_name`, `friendly_name`, `idempotency_key`. Needs an Unpod backend with the connect route.
 - `client.telephony.records`: finished calls with every leg (`list` with day / status / number filters and paging, `get(call_id)`). Models `CallRecord`, `RecordLeg`, `CallRecordPage`. Field names follow Exotel's call details: per-leg `leg_id`, `status` (`completed`, `busy`, `no-answer`, `canceled`, `failed`), `on_call_duration_secs`, `answered_by`; per call `conversation_duration_secs`, `parent_call_id` (on a participant) and `bridged_with`. Needs an Unpod backend that returns them (records reach Unpod within about 5 minutes of the call's end).
 - `TelephonyCall.bridged_with` and `TelephonyCall.parent_call_id` on a live call.
 - The blocking `Client` now has `client.telephony.rooms` (it was only on the async client) and `client.telephony.records`.

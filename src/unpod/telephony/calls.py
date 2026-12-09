@@ -52,6 +52,7 @@ from unpod.management._http import AsyncHTTPClient, unwrap_data
 # without a trailing slash.
 CALL_API_PATHS: dict[str, str] = {
     "create_call": "/sbc/v1/calls",
+    "connect_call": "/sbc/v1/calls/connect",
     "list_calls": "/sbc/v1/calls",
     "get_call": "/sbc/v1/calls/{call_id}",
     "end_call": "/sbc/v1/calls/{call_id}",
@@ -665,6 +666,92 @@ class CallsResource:
         resp = await _call(
             self._http.post(
                 _path("create_call"),
+                json=body,
+                headers=_idempotency_headers(idempotency_key),
+            )
+        )
+        return TelephonyCall(**unwrap_data(resp))
+
+    async def connect(
+        self,
+        from_: str,
+        to: str,
+        caller_id: str,
+        *,
+        ring_timeout: int | None = None,
+        to_ring_timeout: int | None = None,
+        time_limit: int | None = None,
+        wait_url: str | None = None,
+        record: bool | None = None,
+        recording_callback_url: str | None = None,
+        stream_url: str | None = None,
+        stream_begin: Literal["from_answer", "to_answer"] | None = None,
+        start_playback_to: Literal["from", "to", "both"] | None = None,
+        start_playback_url: str | None = None,
+        to_failed_playback_url: str | None = None,
+        status_callback_url: str | None = None,
+        status_callback_method: Literal["POST", "GET"] | None = None,
+        status_callback_format: Literal["form", "json"] | None = None,
+        status_callback_events: str | Sequence[str] | None = None,
+        metadata: dict[str, str] | None = None,
+        custom_field: str | None = None,
+        caller_name: str | None = None,
+        friendly_name: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> TelephonyCall:
+        """Connect two numbers in one call (like Exotel ``Calls/connect``).
+
+        Dials ``from_`` first; when it answers, dials ``to`` with ``caller_id``
+        shown to both and bridges them. ``caller_id`` is one of your org's
+        numbers (else 400 ``caller_id_not_owned``). Returns one call
+        (``state`` ``initiated`` or ``queued``); ``from_`` is its leg
+        ``<call_id>-callee``, ``to`` a participant. After the call,
+        :meth:`RecordsResource.get` lists both legs.
+
+        Optional kwargs are sent only when set:
+
+        - ``ring_timeout`` (each leg), ``to_ring_timeout`` (the second leg only),
+          ``time_limit`` (1..14400 s).
+        - ``wait_url``: what ``from_`` hears while ``to`` rings (``"real"``,
+          ``"none"`` or an https URL).
+        - ``stream_url`` (``wss://``) + ``stream_begin``: a listen-only stream of
+          both directions from ``from_answer`` or ``to_answer`` (default);
+          needs audio streaming on for the org.
+        - ``start_playback_to`` + ``start_playback_url``: played to ``from``,
+          ``to`` or ``both`` once they are connected.
+        - ``to_failed_playback_url``: played to ``from_`` when ``to`` does not
+          answer, before the call ends.
+        - ``custom_field``: up to 128 characters, kept as ``metadata["custom_field"]``.
+        """
+        body: dict[str, Any] = {"from": from_, "to": to, "caller_id": caller_id}
+        events = status_callback_events
+        if events is not None and not isinstance(events, str):
+            events = ",".join(events)
+        optional = {
+            "ring_timeout": ring_timeout,
+            "to_ring_timeout": to_ring_timeout,
+            "time_limit": time_limit,
+            "wait_url": wait_url,
+            "record": record,
+            "recording_callback_url": recording_callback_url,
+            "stream_url": stream_url,
+            "stream_begin": stream_begin,
+            "start_playback_to": start_playback_to,
+            "start_playback_url": start_playback_url,
+            "to_failed_playback_url": to_failed_playback_url,
+            "status_callback_url": status_callback_url,
+            "status_callback_method": status_callback_method,
+            "status_callback_format": status_callback_format,
+            "status_callback_events": events,
+            "metadata": metadata,
+            "custom_field": custom_field,
+            "caller_name": caller_name,
+            "friendly_name": friendly_name,
+        }
+        body.update({k: v for k, v in optional.items() if v is not None})
+        resp = await _call(
+            self._http.post(
+                _path("connect_call"),
                 json=body,
                 headers=_idempotency_headers(idempotency_key),
             )

@@ -243,6 +243,21 @@ asyncio.run(main())
 In a real app you add the second participant from your webhook, when the
 first leg's `Answered` event arrives, instead of right after `create`.
 
+### Connect two numbers in one call
+
+`calls.connect` dials `from_` first; when it answers, it dials `to` (both see
+`caller_id`, one of your numbers) and bridges them. One call id.
+
+```python
+call = client.telephony.calls.connect(
+    "+919800000001", "+919800000002", "+918069760248",
+    wait_url="real", to_failed_playback_url="https://example.com/sorry.wav",
+    custom_field="order_42",
+)
+```
+
+After the call, `client.telephony.records.get(call.call_id)` lists both legs.
+
 ### What you can do on a live call
 
 | Do this | Method |

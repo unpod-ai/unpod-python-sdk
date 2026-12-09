@@ -1133,3 +1133,53 @@ async def test_create_initiated_has_no_queue_position():
     )
     call = await TelephonyNamespace(http).calls.create("+911", "+912")
     assert call.state == "initiated" and call.queue_position is None
+
+
+@pytest.mark.anyio
+async def test_connect_sends_only_set_fields_and_the_key():
+    """SIP-977: calls.connect posts to the connect route with the set fields."""
+    http = _FakeHTTP({("POST", _p("connect_call")): {**CALL, "metadata": {"custom_field": "order_42"}}})
+    call = await TelephonyNamespace(http).calls.connect(
+        "+919800000001",
+        "+919800000002",
+        "+918069760248",
+        to_ring_timeout=20,
+        wait_url="real",
+        stream_url="wss://x.example.com/ws",
+        stream_begin="from_answer",
+        start_playback_to="both",
+        start_playback_url="https://x.example.com/hi.wav",
+        status_callback_events=["leg-state-changes", "mpc-state-changes"],
+        custom_field="order_42",
+        idempotency_key="k1",
+    )
+    method, path, body, headers = http.calls[0]
+    assert (method, path) == ("POST", "/sbc/v1/calls/connect")
+    assert body == {
+        "from": "+919800000001",
+        "to": "+919800000002",
+        "caller_id": "+918069760248",
+        "to_ring_timeout": 20,
+        "wait_url": "real",
+        "stream_url": "wss://x.example.com/ws",
+        "stream_begin": "from_answer",
+        "start_playback_to": "both",
+        "start_playback_url": "https://x.example.com/hi.wav",
+        "status_callback_events": "leg-state-changes,mpc-state-changes",
+        "custom_field": "order_42",
+    }
+    assert headers == {"Idempotency-Key": "k1"}
+    assert call.call_id == "c1"
+
+
+@pytest.mark.anyio
+async def test_connect_caller_id_not_owned_is_an_api_error():
+    req = httpx.Request("POST", "http://x/sbc/v1/calls/connect")
+    resp = httpx.Response(
+        400, request=req,
+        json={"detail": "caller_id_not_owned", "message": "caller_id must be one of the organization's numbers"},
+    )
+    http = _FakeHTTP(error=httpx.HTTPStatusError("bad", request=req, response=resp))
+    with pytest.raises(TelephonyAPIError) as err:
+        await TelephonyNamespace(http).calls.connect("+919800000001", "+919800000002", "+15550000000")
+    assert err.value.status_code == 400
