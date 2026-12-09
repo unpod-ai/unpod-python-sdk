@@ -53,6 +53,7 @@ from unpod.models import Call
 # without a trailing slash.
 CALL_API_PATHS: dict[str, str] = {
     "create_call": "/sbc/v1/calls",
+    "connect_call": "/sbc/v1/calls/connect",
     "list_calls": "/sbc/v1/calls",
     "get_call": "/sbc/v1/calls/{call_id}",
     "end_call": "/sbc/v1/calls/{call_id}",
@@ -140,9 +141,23 @@ class TelephonyAPIError(Exception):
     not on ``message``. ``code`` is ``None`` when the body had no code.
 
     ``retry_after`` is the response's ``Retry-After`` in seconds, when it sent
-    one: a ``429`` (the org's call or calls-per-second limit, ``message``
-    "channel limit reached" / "CPS limit reached") or a ``503`` (node at
-    capacity). Wait that long before sending the request again.
+    one; wait that long before sending the request again. Which error it is:
+
+    - ``429`` ``too_many_requests``: the org's call window is full (``limit``
+      ``calls_per_window``, with ``limit_value``, ``window_secs``), or, for an
+      org without a window, its calls-per-second limit ("CPS limit reached").
+    - ``403`` ``forbidden``, message "channel limit reached": the org's
+      channels are full (``channels_total``, ``channels_live``, ``queued``).
+      No ``Retry-After``.
+    - ``503`` ``node_capacity``: the node is at capacity or stopping.
+
+    Branch on ``code`` / ``limit``, not on ``message``.
+
+    Optional typed fields, ``None`` when the response did not carry them. From
+    the headers: ``rate_limit`` (``X-RateLimit-Limit``), ``rate_limit_remaining``
+    (``X-RateLimit-Remaining``), ``channels_free`` (``X-Channels-Free``). From
+    the body: ``limit``, ``limit_value``, ``window_secs``, ``channels_total``,
+    ``channels_live``, ``queued``.
     """
 
     def __init__(
@@ -153,6 +168,15 @@ class TelephonyAPIError(Exception):
         body: Any = None,
         *,
         retry_after: float | None = None,
+        rate_limit: int | None = None,
+        rate_limit_remaining: int | None = None,
+        channels_free: int | None = None,
+        limit: str | None = None,
+        limit_value: int | None = None,
+        window_secs: int | None = None,
+        channels_total: int | None = None,
+        channels_live: int | None = None,
+        queued: int | None = None,
     ) -> None:
         super().__init__(f"{status_code} {code or 'error'}: {message}")
         self.status_code = status_code
@@ -160,6 +184,31 @@ class TelephonyAPIError(Exception):
         self.message = message
         self.body = body
         self.retry_after = retry_after
+        self.rate_limit = rate_limit
+        self.rate_limit_remaining = rate_limit_remaining
+        self.channels_free = channels_free
+        self.limit = limit
+        self.limit_value = limit_value
+        self.window_secs = window_secs
+        self.channels_total = channels_total
+        self.channels_live = channels_live
+        self.queued = queued
+
+
+def _int_or_none(value: Any) -> int | None:
+    """An int from a header string or a JSON number; ``None`` otherwise."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
 
 
 def _retry_after_secs(value: str | None) -> float | None:
@@ -201,12 +250,23 @@ def _to_api_error(exc: httpx.HTTPStatusError) -> TelephonyAPIError:
             or detail
             or message
         )
+    fields = body if isinstance(body, dict) else {}
+    limit = fields.get("limit")
     return TelephonyAPIError(
         resp.status_code,
         code,
         message,
         body,
         retry_after=_retry_after_secs(resp.headers.get("Retry-After")),
+        rate_limit=_int_or_none(resp.headers.get("X-RateLimit-Limit")),
+        rate_limit_remaining=_int_or_none(resp.headers.get("X-RateLimit-Remaining")),
+        channels_free=_int_or_none(resp.headers.get("X-Channels-Free")),
+        limit=limit if isinstance(limit, str) else None,
+        limit_value=_int_or_none(fields.get("limit_value")),
+        window_secs=_int_or_none(fields.get("window_secs")),
+        channels_total=_int_or_none(fields.get("channels_total")),
+        channels_live=_int_or_none(fields.get("channels_live")),
+        queued=_int_or_none(fields.get("queued")),
     )
 
 
@@ -245,10 +305,16 @@ class TelephonyCall(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     call_id: str
-    state: str | None = None  # initiated, ringing, talking, ended
+    # initiated, queued (waiting in the org's call window), ringing, talking, ended
+    state: str | None = None
+    queue_position: int | None = None  # set while state is "queued"
     direction: str | None = None
     legs: list[Leg] = Field(default_factory=list)
     metadata: dict[str, str] = Field(default_factory=dict)
+    # The call this one is bridged to (add-participant), either way round.
+    bridged_with: str | None = None
+    # On a participant: the call it was added to (Exotel ``ParentCallSid``).
+    parent_call_id: str | None = None
 
 
 class CallList(BaseModel):
@@ -626,7 +692,8 @@ class CallsResource:
         through the SBC call API, and you add the second person with :meth:`add_participant`.
         ``from_`` is one of your org's numbers (E.164), else 400 ``from_not_owned``. ``to`` is an
         E.164 number or a SIP URI. Returns a :class:`TelephonyCall` at once with
-        ``state="initiated"``; progress (``Ringing``, ``Answered``, ``Hangup``) arrives as events
+        ``state="initiated"``, or ``state="queued"`` (and ``queue_position``) when the org's call
+        window is full and the call waits its turn; progress (``Ringing``, ``Answered``, ``Hangup``) arrives as events
         at ``status_callback_url``. The call API must be switched on for your organization.
         (``"human_call"``, the attach type's name, is accepted as another name for ``"human"``.)
 
@@ -743,6 +810,92 @@ class CallsResource:
         )
         return TelephonyCall(**unwrap_data(resp))
 
+    async def connect(
+        self,
+        from_: str,
+        to: str,
+        caller_id: str,
+        *,
+        ring_timeout: int | None = None,
+        to_ring_timeout: int | None = None,
+        time_limit: int | None = None,
+        wait_url: str | None = None,
+        record: bool | None = None,
+        recording_callback_url: str | None = None,
+        stream_url: str | None = None,
+        stream_begin: Literal["from_answer", "to_answer"] | None = None,
+        start_playback_to: Literal["from", "to", "both"] | None = None,
+        start_playback_url: str | None = None,
+        to_failed_playback_url: str | None = None,
+        status_callback_url: str | None = None,
+        status_callback_method: Literal["POST", "GET"] | None = None,
+        status_callback_format: Literal["form", "json"] | None = None,
+        status_callback_events: str | Sequence[str] | None = None,
+        metadata: dict[str, str] | None = None,
+        custom_field: str | None = None,
+        caller_name: str | None = None,
+        friendly_name: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> TelephonyCall:
+        """Connect two numbers in one call (like Exotel ``Calls/connect``).
+
+        Dials ``from_`` first; when it answers, dials ``to`` with ``caller_id``
+        shown to both and bridges them. ``caller_id`` is one of your org's
+        numbers (else 400 ``caller_id_not_owned``). Returns one call
+        (``state`` ``initiated`` or ``queued``); ``from_`` is its leg
+        ``<call_id>-callee``, ``to`` a participant. After the call,
+        :meth:`RecordsResource.get` lists both legs.
+
+        Optional kwargs are sent only when set:
+
+        - ``ring_timeout`` (each leg), ``to_ring_timeout`` (the second leg only),
+          ``time_limit`` (1..14400 s).
+        - ``wait_url``: what ``from_`` hears while ``to`` rings (``"real"``,
+          ``"none"`` or an https URL).
+        - ``stream_url`` (``wss://``) + ``stream_begin``: a listen-only stream of
+          both directions from ``from_answer`` or ``to_answer`` (default);
+          needs audio streaming on for the org.
+        - ``start_playback_to`` + ``start_playback_url``: played to ``from``,
+          ``to`` or ``both`` once they are connected.
+        - ``to_failed_playback_url``: played to ``from_`` when ``to`` does not
+          answer, before the call ends.
+        - ``custom_field``: up to 128 characters, kept as ``metadata["custom_field"]``.
+        """
+        body: dict[str, Any] = {"from": from_, "to": to, "caller_id": caller_id}
+        events = status_callback_events
+        if events is not None and not isinstance(events, str):
+            events = ",".join(events)
+        optional = {
+            "ring_timeout": ring_timeout,
+            "to_ring_timeout": to_ring_timeout,
+            "time_limit": time_limit,
+            "wait_url": wait_url,
+            "record": record,
+            "recording_callback_url": recording_callback_url,
+            "stream_url": stream_url,
+            "stream_begin": stream_begin,
+            "start_playback_to": start_playback_to,
+            "start_playback_url": start_playback_url,
+            "to_failed_playback_url": to_failed_playback_url,
+            "status_callback_url": status_callback_url,
+            "status_callback_method": status_callback_method,
+            "status_callback_format": status_callback_format,
+            "status_callback_events": events,
+            "metadata": metadata,
+            "custom_field": custom_field,
+            "caller_name": caller_name,
+            "friendly_name": friendly_name,
+        }
+        body.update({k: v for k, v in optional.items() if v is not None})
+        resp = await _call(
+            self._http.post(
+                _path("connect_call"),
+                json=body,
+                headers=_idempotency_headers(idempotency_key),
+            )
+        )
+        return TelephonyCall(**unwrap_data(resp))
+
     async def list(
         self,
         *,
@@ -824,12 +977,14 @@ class CallsResource:
     ) -> Leg:
         """Dial a second person into the call; they are bridged when they answer.
 
-        Takes the same options as :meth:`create`. A call holds two participants;
-        a third raises :class:`TelephonyAPIError` 409 ``participant_limit``,
-        unless rooms are on for your org: then more participants are dialled
-        (up to the room size) and, once a second one answers, the call and its
-        participants move into a room where everyone hears everyone. A call
-        with a stream running keeps the 409.
+        Takes the same options as :meth:`create`. A call holds two participants.
+        For a third, rooms must be on for your org: then more participants are
+        dialled (up to the room size) and, once a second one answers, the call
+        and its participants move into a room where everyone hears everyone.
+        A refused extra participant raises :class:`TelephonyAPIError` with the
+        reason in ``code``: 403 ``rooms_disabled`` (rooms are off for your org),
+        409 ``stream_active`` (stop the call's stream first) or 409
+        ``participant_limit`` (the room is full).
 
         Optional kwargs are sent only when set:
 

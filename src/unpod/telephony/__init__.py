@@ -10,6 +10,7 @@ What lives here:
 - ``client.telephony.calls``  start a call (an agent call, or a raw leg you control) and control live calls
   yourself (preview, see ``calls.py``)
 - ``client.telephony.rooms``  multi-party rooms: phones, browsers, AI bots (preview, see ``rooms.py``)
+- ``client.telephony.records``  finished calls with every leg (see ``records.py``)
 - ``client.telephony.inbound``  what happens when someone calls your number (preview)
 - ``client.telephony.webhook_secret`` + :func:`parse_call_event`  signed call events
 - ``client.telephony.trunks``  bring your own SIP carrier (beta)
@@ -78,6 +79,7 @@ from unpod.telephony.events import (
     parse_digits_request,
     verify_signature,
 )
+from unpod.telephony.records import CallRecord, CallRecordPage, RecordLeg, RecordsResource
 from unpod.telephony.rooms import (
     Room,
     RoomMember,
@@ -522,7 +524,7 @@ class TrunksResource:
 
 
 class TelephonyNamespace:
-    """``client.telephony``: ``numbers``, ``applications``, ``calls``, ``rooms``, ``inbound``,
+    """``client.telephony``: ``numbers``, ``applications``, ``calls``, ``rooms``, ``records``, ``inbound``,
     ``webhook_secret``, ``trunks`` (beta) and :meth:`overview`."""
 
     def __init__(self, http: AsyncHTTPClient) -> None:
@@ -532,6 +534,7 @@ class TelephonyNamespace:
         self.trunks = TrunksResource(http)
         self.calls = CallsResource(http)
         self.rooms = RoomsResource(http)
+        self.records = RecordsResource(http)
         self.inbound = InboundResource(http)
         self.webhook_secret = WebhookSecretResource(http)
 
@@ -602,6 +605,10 @@ class TelephonyNamespace:
 
 
 __all__ = [
+    "CallRecord",
+    "CallRecordPage",
+    "RecordLeg",
+    "RecordsResource",
     "CALL_API_PATHS",
     "STREAM_DEGRADED",
     "STREAM_EVENTS",

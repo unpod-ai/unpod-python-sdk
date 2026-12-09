@@ -310,6 +310,8 @@ class _SyncTelephonyNamespace:
         self.applications = _SyncResource(async_ns.applications)
         self.trunks = _SyncResource(async_ns.trunks)
         self.calls = _SyncResource(async_ns.calls)
+        self.rooms = _SyncResource(async_ns.rooms)
+        self.records = _SyncResource(async_ns.records)
         self.inbound = _SyncResource(async_ns.inbound)
         self.webhook_secret = _SyncResource(async_ns.webhook_secret)
 

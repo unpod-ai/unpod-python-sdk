@@ -339,7 +339,7 @@ async def main() -> None:
     async with AsyncClient() as client:
         calls = client.telephony.calls
 
-        # 1. Dial the first person. Returns at once with state "initiated";
+        # 1. Dial the first person. Returns at once with state "initiated" (or "queued", see below);
         #    progress arrives as events at status_callback_url.
         call = await calls.create(
             FROM,
@@ -370,6 +370,21 @@ asyncio.run(main())
 
 In a real app you add the second participant from your webhook, when the
 first leg's `Answered` event arrives, instead of right after `create`.
+
+### Connect two numbers in one call
+
+`calls.connect` dials `from_` first; when it answers, it dials `to` (both see
+`caller_id`, one of your numbers) and bridges them. One call id.
+
+```python
+call = client.telephony.calls.connect(
+    "+919800000001", "+919800000002", "+918069760248",
+    wait_url="real", to_failed_playback_url="https://example.com/sorry.wav",
+    custom_field="order_42",
+)
+```
+
+After the call, `client.telephony.records.get(call.call_id)` lists both legs.
 
 ### What you can do on a live call
 
@@ -492,6 +507,30 @@ When a call arrives, Unpod POSTs to your `answer_url` and your app answers with
 instructions (play, speak, dial, ...). The answer format is described in
 [Answer URL & XML](https://docs.unpod.ai/telephony/apis/answer-url).
 
+## Records of finished calls
+
+`client.telephony.records` returns a call after it ends, with every leg (party) and
+how it is linked to another call. Records arrive within about 5 minutes.
+
+```python
+rec = client.telephony.records.get(call_id)
+print(rec.call_status, rec.conversation_duration_secs)
+for leg in rec.legs:
+    print(leg.leg_id, leg.status, leg.on_call_duration_secs)
+
+page = client.telephony.records.list(start_time=datetime(2026, 12, 9), page_size=50)
+```
+
+| Field | Meaning (Exotel name) |
+|---|---|
+| `legs[].leg_id` | the leg's id: `<call_id>-callee`, or a participant's own call id |
+| `legs[].status` | `completed`, `busy`, `no-answer`, `canceled` or `failed` (leg `Status`) |
+| `legs[].on_call_duration_secs` | seconds the leg was answered (`OnCallDuration`) |
+| `legs[].answered_by` | `null` for now (`AnsweredBy`) |
+| `conversation_duration_secs` | seconds the parties were connected (`ConversationDuration`) |
+| `parent_call_id` | on a participant, the call it was added to (`ParentCallSid`) |
+| `bridged_with` | the other call of a bridge |
+
 ## Call events and webhooks (preview)
 
 Unpod POSTs call events to the `status_callback_url` you set on a call or in
@@ -583,7 +622,14 @@ Common `TelephonyAPIError.code` values:
 | `not_found` | 404 | Wrong `call_id`, or the call belongs to another org |
 | `participant_limit` / `conflict` | 409 | A call holds two participants; or the recording is not ready yet |
 | `tts_unavailable` | 503 | Text-to-speech is not configured; use `play_audio` |
-| `rate_limited` | 429 | Slow down and retry |
+| `too_many_requests` | 429 | Call window full (`e.limit == "calls_per_window"`, see `limit_value`, `window_secs`) or the org's CPS limit; wait `e.retry_after` seconds and retry |
+| `forbidden` ("channel limit reached") | 403 | Org channels full (`e.channels_total`, `e.channels_live`, `e.queued`); no `Retry-After`, retry when a call ends |
+| `node_capacity` | 503 | Node at capacity or stopping; retry after `e.retry_after` |
+
+Rate-limit headers surface as `e.rate_limit`, `e.rate_limit_remaining` and
+`e.channels_free` (`None` when absent). When the org's call window is full but
+there is room to wait, `calls.create` succeeds with `call.state == "queued"` and
+`call.queue_position`; the call dials when its turn comes.
 
 ```python
 import httpx
