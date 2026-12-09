@@ -364,6 +364,30 @@ When a call arrives, Unpod POSTs to your `answer_url` and your app answers with
 instructions (play, speak, dial, ...). The answer format is described in
 [Answer URL & XML](https://docs.unpod.ai/telephony/apis/answer-url).
 
+## Records of finished calls
+
+`client.telephony.records` returns a call after it ends, with every leg (party) and
+how it is linked to another call. Records arrive within about 5 minutes.
+
+```python
+rec = client.telephony.records.get(call_id)
+print(rec.call_status, rec.conversation_duration_secs)
+for leg in rec.legs:
+    print(leg.leg_id, leg.status, leg.on_call_duration_secs)
+
+page = client.telephony.records.list(start_time=datetime(2026, 12, 9), page_size=50)
+```
+
+| Field | Meaning (Exotel name) |
+|---|---|
+| `legs[].leg_id` | the leg's id: `<call_id>-callee`, or a participant's own call id |
+| `legs[].status` | `completed`, `busy`, `no-answer`, `canceled` or `failed` (leg `Status`) |
+| `legs[].on_call_duration_secs` | seconds the leg was answered (`OnCallDuration`) |
+| `legs[].answered_by` | `null` for now (`AnsweredBy`) |
+| `conversation_duration_secs` | seconds the parties were connected (`ConversationDuration`) |
+| `parent_call_id` | on a participant, the call it was added to (`ParentCallSid`) |
+| `bridged_with` | the other call of a bridge |
+
 ## Call events and webhooks (preview)
 
 Unpod POSTs call events to the `status_callback_url` you set on a call or in

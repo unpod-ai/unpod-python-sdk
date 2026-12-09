@@ -309,6 +309,10 @@ class TelephonyCall(BaseModel):
     direction: str | None = None
     legs: list[Leg] = Field(default_factory=list)
     metadata: dict[str, str] = Field(default_factory=dict)
+    # The call this one is bridged to (add-participant), either way round.
+    bridged_with: str | None = None
+    # On a participant: the call it was added to (Exotel ``ParentCallSid``).
+    parent_call_id: str | None = None
 
 
 class CallList(BaseModel):

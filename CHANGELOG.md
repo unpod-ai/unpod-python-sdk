@@ -9,6 +9,9 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 ## [Unreleased]
 
 ### Added
+- `client.telephony.records`: finished calls with every leg (`list` with day / status / number filters and paging, `get(call_id)`). Models `CallRecord`, `RecordLeg`, `CallRecordPage`. Field names follow Exotel's call details: per-leg `leg_id`, `status` (`completed`, `busy`, `no-answer`, `canceled`, `failed`), `on_call_duration_secs`, `answered_by`; per call `conversation_duration_secs`, `parent_call_id` (on a participant) and `bridged_with`. Needs an Unpod backend that returns them (records reach Unpod within about 5 minutes of the call's end).
+- `TelephonyCall.bridged_with` and `TelephonyCall.parent_call_id` on a live call.
+- The blocking `Client` now has `client.telephony.rooms` (it was only on the async client) and `client.telephony.records`.
 - Preview: multi-party rooms, `client.telephony.rooms` (needs rooms switched on for the org and an Unpod backend with the rooms routes). `create`, `list`, `get`, `end`; members `add_phone`, `add_bot`, `remove_member`, `mute` / `unmute`, `hold` / `unhold`, `set_role`; `create_token` for browsers (`RoomToken` with `join_url` and TURN `ice_servers`); `start_recording` / `stop_recording`. Models `Room`, `RoomMember`, `RoomMemberAdded`, `RoomToken`, `RoomRecording`. `TelephonyAPIError` 403 `rooms_disabled` when rooms are off.
 - `AnswerResponse.multi_party_call(name, *, role=)`: an answer URL puts the call into the org's room `name` (`<MultiPartyCall>`).
 - `TelephonyAPIError.retry_after`: the response's `Retry-After` in seconds (else `None`). A `429` from `calls.create` / `calls.add_participant` (the org's call limit, message "channel limit reached", or its calls-per-second limit, message "CPS limit reached") and a `503` at node capacity carry it; wait that long before retrying. Needs an Unpod backend that passes the header through.
