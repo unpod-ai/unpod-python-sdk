@@ -1138,7 +1138,14 @@ async def test_create_initiated_has_no_queue_position():
 @pytest.mark.anyio
 async def test_connect_sends_only_set_fields_and_the_key():
     """SIP-977: calls.connect posts to the connect route with the set fields."""
-    http = _FakeHTTP({("POST", _p("connect_call")): {**CALL, "metadata": {"custom_field": "order_42"}}})
+    http = _FakeHTTP(
+        {
+            ("POST", _p("connect_call")): {
+                **CALL,
+                "metadata": {"custom_field": "order_42"},
+            }
+        }
+    )
     call = await TelephonyNamespace(http).calls.connect(
         "+919800000001",
         "+919800000002",
@@ -1176,10 +1183,16 @@ async def test_connect_sends_only_set_fields_and_the_key():
 async def test_connect_caller_id_not_owned_is_an_api_error():
     req = httpx.Request("POST", "http://x/sbc/v1/calls/connect")
     resp = httpx.Response(
-        400, request=req,
-        json={"detail": "caller_id_not_owned", "message": "caller_id must be one of the organization's numbers"},
+        400,
+        request=req,
+        json={
+            "detail": "caller_id_not_owned",
+            "message": "caller_id must be one of the organization's numbers",
+        },
     )
     http = _FakeHTTP(error=httpx.HTTPStatusError("bad", request=req, response=resp))
     with pytest.raises(TelephonyAPIError) as err:
-        await TelephonyNamespace(http).calls.connect("+919800000001", "+919800000002", "+15550000000")
+        await TelephonyNamespace(http).calls.connect(
+            "+919800000001", "+919800000002", "+15550000000"
+        )
     assert err.value.status_code == 400

@@ -144,4 +144,10 @@ class RecordsResource:
         )
 
 
-__all__ = ["RECORDS_PATH", "CallRecord", "CallRecordPage", "RecordLeg", "RecordsResource"]
+__all__ = [
+    "RECORDS_PATH",
+    "CallRecord",
+    "CallRecordPage",
+    "RecordLeg",
+    "RecordsResource",
+]

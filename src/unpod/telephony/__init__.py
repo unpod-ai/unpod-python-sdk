@@ -79,7 +79,12 @@ from unpod.telephony.events import (
     parse_digits_request,
     verify_signature,
 )
-from unpod.telephony.records import CallRecord, CallRecordPage, RecordLeg, RecordsResource
+from unpod.telephony.records import (
+    CallRecord,
+    CallRecordPage,
+    RecordLeg,
+    RecordsResource,
+)
 from unpod.telephony.rooms import (
     Room,
     RoomMember,
