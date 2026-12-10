@@ -19,6 +19,7 @@ is the SDK view: what to install, how to configure it, and which method does wha
 - [Numbers](#numbers)
 - [Call control (preview)](#call-control-preview)
 - [Inbound calls (preview)](#inbound-calls-preview)
+- [IVR flows (preview)](#ivr-flows-preview)
 - [Call events and webhooks (preview)](#call-events-and-webhooks-preview)
 - [Errors](#errors)
 - [Blocking or async client](#blocking-or-async-client)
@@ -512,6 +513,76 @@ When a call arrives, Unpod POSTs to your `answer_url` and your app answers with
 instructions (play, speak, dial, ...). The answer format is described in
 [Answer URL & XML](https://docs.unpod.ai/telephony/apis/answer-url).
 
+Instead of an answer URL, a number or trunk can run one of your
+[IVR flows](#ivr-flows-preview). For a number, use `ivr_flows.attach(number, flow_id)`.
+`ivr_flow` in the inbound config also works, but `answer_url` and `ivr_flow` are
+exclusive (passing both raises `ValueError` before any request).
+
+> **Warning:** `inbound.set_did(number, {"ivr_flow": ...})` replaces the number's
+> whole inbound config, including the status callback Unpod uses for call logs and
+> an application's hangup URL. Use `ivr_flows.attach` / `detach`, which change only
+> the flow.
+
+## IVR flows (preview)
+
+An IVR flow is a call menu the call server runs for you: greet the caller,
+take a key press, check opening hours, collect digits, call your API,
+transfer, take a voicemail, hang up. No answer URL of yours is involved.
+
+A flow is `{"nodes": [...]}`. Each node has an `id`, a `type` and `to`, which
+maps each of its outputs to the next node's id; an output left unconnected
+ends the call.
+
+| Type | Fields | Outputs |
+|---|---|---|
+| `start` | | `next` |
+| `play` | `prompt` (text, or an http(s) URL to play) | `next` |
+| `menu` | `prompt`, `opts`, `retries`, `timeout` | each key, `invalid`, `timeout` |
+| `hours` | `open`, `close` (`"HH:MM"`), `days` (0=Sun..6=Sat), in the flow's `timezone` | `open`, `closed` |
+| `input` | `prompt`, `digits`, `var` | `valid`, `invalid` |
+| `api` | `endpoint` | `success`, `failure` |
+| `transfer` | `number`, `hold` (music while ringing) | `no answer` |
+| `forward` | `number` | |
+| `voicemail` | `prompt` | `next` |
+| `hangup` | `prompt` | |
+
+Prompts fill `{var}` from collected variables.
+
+```python
+flows = client.telephony.ivr_flows
+flow = await flows.create(
+    "Support line",
+    {"nodes": [
+        {"id": "s", "type": "start", "to": {"next": "m"}},
+        {"id": "m", "type": "menu", "prompt": "Press 1 for sales.",
+         "retries": 2, "timeout": 5, "to": {"1": "t", "timeout": "h"}},
+        {"id": "t", "type": "transfer", "number": "+919811111111", "to": {}},
+        {"id": "h", "type": "hangup", "prompt": "Goodbye.", "to": {}},
+    ]},
+    timezone="Asia/Kolkata",  # the default; used by hours nodes
+)
+await flows.attach("+919000000001", flow.id)  # the flow answers; callbacks stay
+
+await flows.update(flow.id, name="Sales line")  # only the fields you pass
+print([n.type for n in (await flows.get(flow.id)).nodes])
+```
+
+- Put a flow on a number with `attach(number, flow_id)` and take it off with
+  `detach(number)`. Attach: the flow answers the number in place of its answer
+  URL and the number's callbacks stay; a number linked to a telephony
+  application answers 409 (unlink it first). Detach: the flow comes off and the
+  number's other settings stay; with no answer URL left, a dev/unpod pilot's
+  number gets the common agent answer URL again.
+  They return `IvrFlowAttachment` (`number`, `ivr_flow`,
+  `sync_state`: `"synced"`, or `"pending"` until the call server has it).
+- Don't attach a flow with `inbound.set_did(number, {"ivr_flow": ...})`: it
+  replaces the number's whole inbound config and drops its callbacks. A trunk
+  takes `ivr_flow` through `inbound.set_trunk`.
+- Nodes can be dicts or `IvrFlowNode`; `flow` can also be the bare node list.
+- The server checks a flow when you save it: a bad flow answers 400 naming the node.
+- A flow still used by a number or trunk cannot be deleted (409 `TelephonyAPIError`).
+- Calls in progress take an edited flow at their next step.
+
 ## Records of finished calls
 
 `client.telephony.records` returns a call after it ends, with every leg (party) and
@@ -759,6 +830,11 @@ All under `client.telephony`. Source: `src/unpod/telephony/`.
 | `rooms.end(room_id)` | `None` |
 | `inbound.set_did(number, config)` / `inbound.get_did(number)` | `InboundConfig` |
 | `inbound.set_trunk(name, config)` / `inbound.get_trunk(name)` | `InboundConfig` |
+| `ivr_flows.create(name, flow, timezone="Asia/Kolkata")` | `IvrFlow` |
+| `ivr_flows.list()` / `ivr_flows.get(flow_id)` | `list[IvrFlow]` / `IvrFlow` |
+| `ivr_flows.update(flow_id, *, name=, flow=, timezone=)` | `IvrFlow` |
+| `ivr_flows.delete(flow_id)` | `None` |
+| `ivr_flows.attach(number, flow_id)` / `ivr_flows.detach(number)` | `IvrFlowAttachment` |
 | `webhook_secret.get()` / `webhook_secret.rotate()` | `WebhookSecret` |
 | `webhook_secret.reveal()` *(0.7.0, server route not live yet)* | `WebhookSecret` |
 | `unpod.telephony.parse_call_event(body, headers, secret, *, tolerance=300, verify=True)` | `CallEvent` |

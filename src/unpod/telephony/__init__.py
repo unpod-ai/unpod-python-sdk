@@ -12,6 +12,7 @@ What lives here:
 - ``client.telephony.rooms``  multi-party rooms: phones, browsers, AI bots (preview, see ``rooms.py``)
 - ``client.telephony.records``  finished calls with every leg (see ``records.py``)
 - ``client.telephony.inbound``  what happens when someone calls your number (preview)
+- ``client.telephony.ivr_flows``  IVR call menus the call server runs for a number (preview, see ``ivr_flows.py``)
 - ``client.telephony.webhook_secret`` + :func:`parse_call_event`  signed call events
 - ``client.telephony.trunks``  bring your own SIP carrier (beta)
 
@@ -78,6 +79,12 @@ from unpod.telephony.events import (
     parse_call_event,
     parse_digits_request,
     verify_signature,
+)
+from unpod.telephony.ivr_flows import (
+    IvrFlow,
+    IvrFlowAttachment,
+    IvrFlowNode,
+    IvrFlowsResource,
 )
 from unpod.telephony.records import (
     CallRecord,
@@ -534,7 +541,7 @@ class TrunksResource:
 
 class TelephonyNamespace:
     """``client.telephony``: ``numbers``, ``applications``, ``calls``, ``rooms``, ``records``, ``inbound``,
-    ``webhook_secret``, ``trunks`` (beta) and :meth:`overview`."""
+    ``ivr_flows``, ``webhook_secret``, ``trunks`` (beta) and :meth:`overview`."""
 
     def __init__(self, http: AsyncHTTPClient) -> None:
         self._http = http
@@ -545,6 +552,7 @@ class TelephonyNamespace:
         self.rooms = RoomsResource(http)
         self.records = RecordsResource(http)
         self.inbound = InboundResource(http)
+        self.ivr_flows = IvrFlowsResource(http)
         self.webhook_secret = WebhookSecretResource(http)
 
     async def attach(
@@ -643,6 +651,10 @@ __all__ = [
     "EventName",
     "InboundConfig",
     "InboundResource",
+    "IvrFlow",
+    "IvrFlowAttachment",
+    "IvrFlowNode",
+    "IvrFlowsResource",
     "Leg",
     "Number",
     "NumberOverview",

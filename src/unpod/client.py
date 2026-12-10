@@ -313,6 +313,7 @@ class _SyncTelephonyNamespace:
         self.rooms = _SyncResource(async_ns.rooms)
         self.records = _SyncResource(async_ns.records)
         self.inbound = _SyncResource(async_ns.inbound)
+        self.ivr_flows = _SyncResource(async_ns.ivr_flows)
         self.webhook_secret = _SyncResource(async_ns.webhook_secret)
 
     def attach(self, *args: Any, **kwargs: Any) -> Any:
