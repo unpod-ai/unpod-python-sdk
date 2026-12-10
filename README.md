@@ -29,14 +29,17 @@ pip install "unpod @ git+https://github.com/unpod-ai/unpod-python-sdk"
 
 ## What's New
 
-In 0.7.0 (since 0.6.2; full notes in the [changelog](https://github.com/unpod-ai/unpod-python-sdk/blob/main/CHANGELOG.md)):
+In 0.7.3 (since 0.7.0; full notes in the [changelog](https://github.com/unpod-ai/unpod-python-sdk/blob/main/CHANGELOG.md)):
 
-- **Pipecat bots on Unpod calls (preview)** — stream a call's audio to your own Pipecat pipeline over a WebSocket. `UnpodFrameSerializer` plugs into Pipecat's WebSocket transport; install with `pip install "unpod[pipecat]"`. See [Pipecat audio streaming](https://github.com/unpod-ai/unpod-python-sdk/blob/main/docs/09-pipecat-streaming.md). The org needs audio streaming switched on at the SBC.
-- **`answer_url` replies** — `unpod.telephony.answer.Response` builds `stream`, `speak`, `play`, `wait`, `dial` and `hangup` actions as SBC JSON or XML; `stream()` takes `keep_call_alive` and `audio_track`.
-- **Signed stream connections** — `verify_stream_request(headers, secret, url=...)` checks the SBC's `X-Unpod-Signature` on the WebSocket upgrade (timestamp, optional replay cache).
-- **Streaming, matched to the SBC** — A-law streams, REST `calls.start_stream()` / `stop_stream()`, all `<Stream>` options, `checkpoint` / `sendDTMF`, and stream status callbacks parsed from what the SBC really sends (`started`/`stopped`/`failed`/`degraded`).
-- **More call control** — `time_limit`, `sip_headers`, `fallback_url`, `status_callback_events` and `end_mpc_on_exit` on `calls.create()` / `add_participant()`; `stop_recording`, `pause_recording`, `resume_recording` and `download_recording`; `play_audio(loop=, length=, mix=)`; richer `CallEvent` fields; `parse_digits_request()`; `webhook_secret.reveal()`.
-- **Changed:** `<Stream>` carries the sample rate in `contentType` only; `verify_stream_request` needs `url=` and checks `X-Unpod-Signature` only.
+- **One attach and one detach for every kind of number** — `client.numbers.attach(numbers, type, ...)` / `client.numbers.detach(numbers)` with `type` `"agent"`, `"pilot"`, `"application"` or `"human_call"`; many numbers in one request, partial-success results. Older attach / detach methods keep working.
+- **One way to start a call** — `client.telephony.calls.create(from_, to, type="agent"|"human", ...)`. `client.calls.create` is deprecated (still works, warns).
+- **Connect two numbers** — `client.telephony.calls.connect(from_, to, caller_id, ...)` dials one, then the other, and bridges them.
+- **Call records** — `client.telephony.records.list()` / `get(call_id)`: finished calls with every leg, `parent_call_id` and `bridged_with`.
+- **Call limits you can act on** — `calls.create()` can return `state="queued"` with `queue_position`; `TelephonyAPIError` carries `retry_after`, `limit`, `channels_free` and more.
+- **Telephony applications** — `client.telephony.applications` holds answer / hangup / fallback URLs for the numbers connected to it.
+- **Thinking sound** — `thinking_sound` / `thinking_sound_volume` on agents: a short clip while the agent works out its reply.
+- **Multi-party rooms (preview)** — `client.telephony.rooms` and `AnswerResponse.multi_party_call()`; needs rooms switched on for the org.
+- **Changed:** bad attach types and non-numeric application ids now raise `ValueError` before any request.
 
 ## What's Inside
 
@@ -101,7 +104,7 @@ AgentRunner(entrypoint=entrypoint, agent_id="my-voice-agent").start()
 `client.telephony` works with phone calls on Unpod numbers: attach a number to an agent, control live calls yourself (dial, bridge two people, play, speak, transfer, DTMF, record — preview), and verify signed call events on your webhook.
 
 ```bash
-pip install "unpod>=0.6.2"
+pip install "unpod>=0.7.3"
 ```
 
 ```bash

@@ -8,6 +8,10 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ## [Unreleased]
 
+## [0.7.3.post1] - 2026-12-10
+
+Docs only, no code change: the README's What's New (the PyPI project page) now covers 0.7.3 instead of 0.7.0, and the 0.7.3 changelog groups the rooms scenarios in one place.
+
 ## [0.7.3] - 2026-12-10
 
 Telephony: one typed attach / detach / `calls.create`, `calls.connect`, call records, call-window errors and queued calls, and multi-party rooms (preview). Some calls that used to reach the server now raise `ValueError` first (see Changed).
@@ -22,13 +26,18 @@ Telephony: one typed attach / detach / `calls.create`, `calls.connect`, call rec
 - `client.telephony.records`: finished calls with every leg (`list` with day / status / number filters and paging, `get(call_id)`). Models `CallRecord`, `RecordLeg`, `CallRecordPage`. Field names follow Exotel's call details: per-leg `leg_id`, `status` (`completed`, `busy`, `no-answer`, `canceled`, `failed`), `on_call_duration_secs`, `answered_by`; per call `conversation_duration_secs`, `parent_call_id` (on a participant) and `bridged_with`. Needs an Unpod backend that returns them (records reach Unpod within about 5 minutes of the call's end).
 - `TelephonyCall.bridged_with` and `TelephonyCall.parent_call_id` on a live call.
 - The blocking `Client` now has `client.telephony.rooms` (it was only on the async client) and `client.telephony.records`.
-- Preview: multi-party rooms, `client.telephony.rooms` (needs rooms switched on for the org and an Unpod backend with the rooms routes). `create`, `list`, `get`, `end`; members `add_phone`, `add_bot`, `remove_member`, `mute` / `unmute`, `hold` / `unhold`, `set_role`; `create_token` for browsers (`RoomToken` with `join_url` and TURN `ice_servers`); `start_recording` / `stop_recording`. Models `Room`, `RoomMember`, `RoomMemberAdded`, `RoomToken`, `RoomRecording`. `TelephonyAPIError` 403 `rooms_disabled` when rooms are off.
-- `AnswerResponse.multi_party_call(name, *, role=)`: an answer URL puts the call into the org's room `name` (`<MultiPartyCall>`).
+- Preview: multi-party rooms, `client.telephony.rooms`: a conference where phones, browsers and AI bots meet and everyone hears everyone but themselves. Needs rooms switched on for the org (off by default; otherwise every call raises `TelephonyAPIError` 403 `rooms_disabled`) and an Unpod backend with the rooms routes. Two modes, set per org: conference (everyone talks, up to 50) and webinar (1-2 speakers and a listen-only audience). Models `Room`, `RoomMember`, `RoomMemberAdded`, `RoomToken`, `RoomRecording`. Scenarios:
+  - **Build a room yourself:** `create`, `list`, `get`, `end` (hangs up phones, drops browsers and bots). Add members with `add_phone` (dial out a number) and `add_bot` (a WebSocket bot, e.g. a note-taker as `role="listener"`), and remove them with `remove_member`.
+  - **Browsers join:** `create_token(room_id, member_id)` mints a `RoomToken` server-side with `join_url` and TURN `ice_servers` for the page.
+  - **Moderate:** `mute` / `unmute` (still hears, not heard), `hold` / `unhold` (neither hears nor is heard), `set_role` (e.g. promote a listener to speaker).
+  - **Record:** `start_recording(room_id, per_participant=)` / `stop_recording`.
+  - **Send an inbound call into a room:** `AnswerResponse.multi_party_call(name, *, role=)` from an answer URL puts the caller into the org's room `name` (`<MultiPartyCall>`, JSON type `multi_party_call`).
+  - **A call grows into a room:** with rooms on, `calls.add_participant` dials a third participant or more (up to the room size); once a second one answers, the call and its participants move into a room. Before, a third participant was always 409. A refused extra participant raises `TelephonyAPIError` with the reason in `code`: 403 `rooms_disabled`, 409 `stream_active` (stop the call's stream first) or 409 `participant_limit` (the room is full).
 - `TelephonyAPIError.retry_after`: the response's `Retry-After` in seconds (else `None`). A `429` from `calls.create` / `calls.add_participant` (the org's call window, `limit="calls_per_window"`, or for an org without a window its calls-per-second limit, message "CPS limit reached") and a `503` `node_capacity` carry it; wait that long before retrying. A `403` "channel limit reached" (channels full) carries no `Retry-After`. Needs an Unpod backend that passes the header through.
 - Call window: `calls.create()` can return `state="queued"` with `TelephonyCall.queue_position` when the org's call window is full. `TelephonyAPIError` gains `rate_limit`, `rate_limit_remaining`, `channels_free` (from the `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-Channels-Free` headers) and `limit`, `limit_value`, `window_secs`, `channels_total`, `channels_live`, `queued` (from the body), all `None` when absent. A 429 `limit="calls_per_window"` is the window; a 403 "channel limit reached" is channels full; branch on `code` / `limit`.
 
 ### Changed
-- Docs only: `calls.add_participant` takes more than two participants when rooms are on for the org (the call moves into a room; before, a third was always 409). A refused extra participant raises `TelephonyAPIError` with the reason in `code`: 403 `rooms_disabled` (rooms are off for the org), 409 `stream_active` (stop the call's stream first) or 409 `participant_limit` (the room is full). And `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
+- Docs: `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
 - Checks before any request (found testing 0.7.2.dev1): `client.numbers.attach(numbers, "foo")` with an unknown `type` and an E.164 number or list now raises `ValueError` instead of attaching to an agent named `foo` (pass `agent_id=` by keyword for the old form with an E.164 number). `client.telephony.numbers.attach` raises `ValueError` for an unknown `attach_type`, for `attach_type="pipeline"` without `pipe_id`, and for `attach_type="human_call"` with an agent. Every `client.telephony.applications` call raises `ValueError` when `application_id` is not a whole number (`applications.get("abc")` used to reach the server and return an HTML 404).
 
 ### Requires
