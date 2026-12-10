@@ -85,6 +85,13 @@ CALL_API_PATHS: dict[str, str] = {
     "get_did_inbound": "/sbc/v1/dids/{number}/inbound",
     "set_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
     "get_trunk_inbound": "/sbc/v1/trunks/{name}/inbound",
+    # IVR flows: paths follow unpod-os SIP-980 (``/sbc/v1/ivr-flows``).
+    "create_ivr_flow": "/sbc/v1/ivr-flows",
+    "list_ivr_flows": "/sbc/v1/ivr-flows",
+    "get_ivr_flow": "/sbc/v1/ivr-flows/{flow_id}",
+    "update_ivr_flow": "/sbc/v1/ivr-flows/{flow_id}",
+    "delete_ivr_flow": "/sbc/v1/ivr-flows/{flow_id}",
+    "set_did_ivr_flow": "/sbc/v1/dids/{number}/ivr-flow",
     "create_room": "/sbc/v1/rooms",
     "list_rooms": "/sbc/v1/rooms",
     "get_room": "/sbc/v1/rooms/{room_id}",
@@ -387,11 +394,16 @@ class InboundConfig(BaseModel):
     ``answer_url`` is your app that answers the call; ``answer_fallback``
     (``"static_routing"`` or ``"reject_503"``) applies when it fails. All URLs
     must be public https.
+
+    ``ivr_flow`` is the id of one of your IVR flows
+    (``client.telephony.ivr_flows``): the call server runs that flow instead
+    of fetching an answer URL. Set ``answer_url`` or ``ivr_flow``, not both.
     """
 
     model_config = ConfigDict(extra="allow")
 
     answer_url: str | None = None
+    ivr_flow: int | str | None = None
     answer_method: Literal["POST", "GET"] | None = None
     answer_timeout_ms: int | None = None
     answer_fallback: Literal["static_routing", "reject_503"] | None = None
@@ -1392,9 +1404,12 @@ class InboundResource:
 
     @staticmethod
     def _body(config: InboundConfig | dict[str, Any]) -> dict[str, Any]:
-        if isinstance(config, InboundConfig):
-            return config.model_dump(exclude_none=True)
-        return InboundConfig(**config).model_dump(exclude_none=True)
+        if not isinstance(config, InboundConfig):
+            config = InboundConfig(**config)
+        body = config.model_dump(exclude_none=True)
+        if "answer_url" in body and "ivr_flow" in body:
+            raise ValueError("set answer_url or ivr_flow, not both")
+        return body
 
     async def set_trunk(
         self, name: str, config: InboundConfig | dict[str, Any]
