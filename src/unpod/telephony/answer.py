@@ -298,6 +298,21 @@ class Response:
         )
         return self
 
+    def multi_party_call(self, name: str, *, role: str | None = None) -> Response:
+        """Put the call into your org's room ``name`` (created on first join).
+
+        The call stays in the room until it leaves; nothing after this verb
+        runs. ``role="Listener"`` joins listen-only (hears the room, is never
+        heard); any other role (``Agent``, ``Customer``, ``Supervisor``) or none
+        joins as a speaker. Needs rooms switched on for your org.
+        """
+        if not name:
+            raise ValueError("name is required")
+        self._actions.append(
+            _drop_none({"type": "multi_party_call", "name": name, "role": role})
+        )
+        return self
+
     def hangup(self, *, reason: str | None = None, code: int | None = None) -> Response:
         """End the call."""
         self._actions.append(
@@ -382,6 +397,7 @@ _Verb = Literal[
     "get_digits",
     "get_input",
     "dial",
+    "multi_party_call",
     "hangup",
 ]
 
@@ -458,6 +474,8 @@ def _xml_action(a: dict[str, Any]) -> str:
             ]
         )
         return f"<Dial{attrs}><Number>{escape(a['number'])}</Number></Dial>"
+    if kind == "multi_party_call":
+        return f"<MultiPartyCall{_attrs([('role', a.get('role'))])}>{escape(a['name'])}</MultiPartyCall>"
     if kind == "hangup":
         return (
             f"<Hangup{_attrs([('reason', a.get('reason')), ('code', a.get('code'))])}/>"

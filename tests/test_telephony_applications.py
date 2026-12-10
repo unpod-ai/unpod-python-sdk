@@ -408,3 +408,21 @@ def test_application_routes_sit_under_the_v2_platform_base():
         ),
     ):
         assert str(client.build_request("GET", http._url(path)).url) == expected
+
+
+# ── ids are checked before any request (UNPOD-1126) ──────────────────────────
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad", ["abc", "", None, 0, -3, True])
+async def test_application_id_must_be_a_whole_number_before_any_request(bad):
+    ns, http = _ns()
+    with pytest.raises(ValueError, match="application_id"):
+        await ns.applications.get(bad)
+
+
+@pytest.mark.anyio
+async def test_application_id_accepts_a_numeric_string():
+    ns, http = _ns({("GET", APPS + "12/"): _env(ROW)})
+    app = await ns.applications.get("12")
+    assert app.id == 12

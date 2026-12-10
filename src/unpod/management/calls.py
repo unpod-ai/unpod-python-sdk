@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Literal
 
 from unpod.management._http import AsyncHTTPClient, unwrap_data
@@ -73,7 +74,17 @@ class CallsResource:
         The platform enqueues the call asynchronously (dispatched via the
         orchestration queue); the returned :class:`~unpod.models.Call`
         reflects the queued/accepted state, not call completion.
+
+        Deprecated: use ``client.telephony.calls.create(from_, to, agent_id=...)``. It posts
+        to the same route and returns the same :class:`~unpod.models.Call`. This method
+        keeps working unchanged.
         """
+        warnings.warn(
+            "client.calls.create is deprecated; use "
+            "client.telephony.calls.create(from_, to, agent_id=...). It keeps working for now.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         resolved_agent = agent_id or agent
         body: dict[str, Any] = {
             "to_number": to_number or user_number,
