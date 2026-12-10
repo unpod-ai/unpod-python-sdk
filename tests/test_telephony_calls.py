@@ -1002,6 +1002,44 @@ async def test_download_recording_404_leaves_no_file(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.anyio
+async def test_get_and_download_voicemail(tmp_path):
+    vm = {
+        "call_id": "c1",
+        "available": True,
+        "url": "https://api/x/calls/c1/voicemail?format=wav",
+        "format": "wav",
+        "channels": 1,
+        "duration_secs": 7,
+    }
+    http = _FakeHTTP({("GET", _p("get_voicemail", call_id="c1")): vm})
+    got = await TelephonyNamespace(http).calls.get_voicemail("c1")
+    assert got.available and got.channels == 1 and got.duration_secs == 7
+
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        return httpx.Response(200, content=b"RIFF....WAVE")
+
+    dest = tmp_path / "vm.wav"
+    out = await TelephonyNamespace(_StreamHTTP(handler)).calls.download_voicemail(
+        "c1", dest
+    )
+    assert out == dest and dest.read_bytes() == b"RIFF....WAVE"
+    assert seen["url"].endswith("/sbc/v1/calls/c1/voicemail?format=wav")
+
+    def missing(request):
+        return httpx.Response(404, json={"error": "no voicemail", "code": "not_found"})
+
+    with pytest.raises(TelephonyAPIError) as exc:
+        await TelephonyNamespace(_StreamHTTP(missing)).calls.download_voicemail(
+            "c1", tmp_path / "none.wav"
+        )
+    assert exc.value.status_code == 404
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["vm.wav"]
+
+
 def _err(status, headers=None, body=None):
     req = httpx.Request("POST", "https://x.test/")
     resp = httpx.Response(status, request=req, headers=headers or {}, json=body or {})

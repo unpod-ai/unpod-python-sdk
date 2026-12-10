@@ -63,6 +63,7 @@ from unpod.telephony.calls import (
     StreamStartResult,
     TelephonyAPIError,
     TelephonyCall,
+    Voicemail,
     WebhookSecret,
     WebhookSecretResource,
 )
@@ -672,6 +673,7 @@ __all__ = [
     "StreamStartResult",
     "TelephonyAPIError",
     "TelephonyCall",
+    "Voicemail",
     "TelephonyNamespace",
     "Trunk",
     "TrunksResource",
