@@ -552,13 +552,22 @@ Prompts fill `{var}` from collected variables.
 flows = client.telephony.ivr_flows
 flow = await flows.create(
     "Support line",
-    {"nodes": [
-        {"id": "s", "type": "start", "to": {"next": "m"}},
-        {"id": "m", "type": "menu", "prompt": "Press 1 for sales.",
-         "retries": 2, "timeout": 5, "to": {"1": "t", "timeout": "h"}},
-        {"id": "t", "type": "transfer", "number": "+919811111111", "to": {}},
-        {"id": "h", "type": "hangup", "prompt": "Goodbye.", "to": {}},
-    ]},
+    {
+        "nodes": [
+            {"id": "s", "type": "start", "to": {"next": "m"}},
+            {
+                "id": "m",
+                "type": "menu",
+                "prompt": "Press 1 for sales.",
+                "opts": [{"key": "1", "label": "Sales"}],
+                "retries": 2,
+                "timeout": 5,
+                "to": {"1": "t", "timeout": "h"},
+            },
+            {"id": "t", "type": "transfer", "number": "+919811111111", "to": {}},
+            {"id": "h", "type": "hangup", "prompt": "Goodbye.", "to": {}},
+        ]
+    },
     timezone="Asia/Kolkata",  # the default; used by hours nodes
 )
 await flows.attach("+919000000001", flow.id)  # the flow answers; callbacks stay
