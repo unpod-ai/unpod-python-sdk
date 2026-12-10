@@ -403,6 +403,7 @@ After the call, `client.telephony.records.get(call.call_id)` lists both legs.
 | Record | `record(call_id)` to start; `get_recording(call_id)` → `Recording.url` (two-channel WAV, first leg left, second right) |
 | Pause, resume or stop recording *(0.7.0)* | `pause_recording(call_id)`, `resume_recording(call_id)`, `stop_recording(call_id)` |
 | Save the recording to a file *(0.7.0)* | `download_recording(call_id, "call.wav")` → `Path` |
+| IVR voicemail | `get_voicemail(call_id)` → `Voicemail` (`available`, `url`, `duration_secs`; one mono WAV); `download_voicemail(call_id, "vm.wav")` → `Path`. The `VoicemailRecorded` webhook (to the number's `recording_callback_url`) carries `RecordingURL` and `RecordingDuration` |
 | Drop one person | `remove_participant(call_id, leg_id)` |
 | End the call | `end(call_id)` ends every leg; `hangup(call_id, reason=, code=)` adds a reason and SIP code |
 
@@ -543,7 +544,7 @@ ends the call.
 | `api` | `endpoint` | `success`, `failure` |
 | `transfer` | `number`, `hold` (music while ringing) | `no answer` |
 | `forward` | `number` | |
-| `voicemail` | Not available yet: a flow with a `voicemail` node is refused on save (400) | |
+| `voicemail` | `prompt`, `timeout` (longest message, 1-300 s, default 120). The caller ends the message with `#`, by waiting out the length, or by hanging up; get it with `calls.get_voicemail` / `download_voicemail`, or the `VoicemailRecorded` webhook | `next` |
 | `hangup` | `prompt` | |
 
 Prompts fill `{var}` from collected variables.

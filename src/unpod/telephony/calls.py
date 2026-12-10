@@ -76,6 +76,7 @@ CALL_API_PATHS: dict[str, str] = {
     "pause_recording": "/sbc/v1/calls/{call_id}/record/pause",
     "resume_recording": "/sbc/v1/calls/{call_id}/record/resume",
     "get_recording": "/sbc/v1/calls/{call_id}/recording",
+    "get_voicemail": "/sbc/v1/calls/{call_id}/voicemail",
     "start_stream": "/sbc/v1/calls/{call_id}/stream",
     "list_streams": "/sbc/v1/calls/{call_id}/stream",
     "stop_streams": "/sbc/v1/calls/{call_id}/stream",
@@ -345,6 +346,19 @@ class PlayResult(BaseModel):
 
 class Recording(BaseModel):
     """Recording metadata: one two-channel WAV (leg A left, leg B right)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    call_id: str
+    available: bool = False
+    url: str | None = None
+    format: str | None = None
+    channels: int | None = None
+    duration_secs: int | None = None
+
+
+class Voicemail(BaseModel):
+    """The message a caller left in an IVR flow's voicemail step: one mono WAV."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -1282,10 +1296,25 @@ class CallsResource:
         leaves no partial file. Raises :class:`TelephonyAPIError` (404 when the
         call was created with ``record=false``; 409 while still being written).
         """
+        return await self._download_wav("get_recording", call_id, path)
+
+    async def download_voicemail(
+        self, call_id: str, path: str | os.PathLike[str]
+    ) -> Path:
+        """Stream the call's voicemail WAV to ``path`` and return it.
+
+        Same as :meth:`download_recording`: 404 when the call has no voicemail,
+        409 while the call is still in progress.
+        """
+        return await self._download_wav("get_voicemail", call_id, path)
+
+    async def _download_wav(
+        self, route: str, call_id: str, path: str | os.PathLike[str]
+    ) -> Path:
         dest = Path(path)
         http = self._http
         client = await http._ensure_client()
-        url = http._url(_path("get_recording", call_id=call_id))
+        url = http._url(_path(route, call_id=call_id))
         headers = {
             k: v for k, v in http._headers().items() if k.lower() != "content-type"
         }
@@ -1319,6 +1348,16 @@ class CallsResource:
         """
         resp = await _call(self._http.get(_path("get_recording", call_id=call_id)))
         return Recording(**unwrap_data(resp))
+
+    async def get_voicemail(self, call_id: str) -> Voicemail:
+        """The voicemail the caller left in an IVR flow (``available`` false when none).
+
+        ``Voicemail.url`` downloads it through the platform API; use
+        :meth:`download_voicemail` to save it. Raises :class:`TelephonyAPIError`
+        409 while the call is still in progress.
+        """
+        resp = await _call(self._http.get(_path("get_voicemail", call_id=call_id)))
+        return Voicemail(**unwrap_data(resp))
 
     # ── audio streams (the REST equivalent of the ``stream`` answer action) ──
 

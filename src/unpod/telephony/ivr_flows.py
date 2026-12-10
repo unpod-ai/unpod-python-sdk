@@ -17,7 +17,9 @@ in ``to`` (output key -> target node id). Node types and their outputs:
 - ``api``: an HTTP request to ``endpoint``; ``success`` / ``failure``
 - ``transfer``: dial ``number`` (``hold`` music while ringing); ``no answer``
 - ``forward``: dial ``number``; the call ends with that leg
-- ``voicemail``: not available yet; a flow with one is refused on save (400)
+- ``voicemail``: ``prompt``, then records the caller's message for up to ``timeout``
+  seconds (1-300, default 120; ``#`` ends it); ``next``. Get it with
+  ``calls.get_voicemail`` / ``download_voicemail``
 - ``hangup``: ``prompt`` then hang up
 
 Prompts fill ``{var}`` from collected variables. An output left unconnected

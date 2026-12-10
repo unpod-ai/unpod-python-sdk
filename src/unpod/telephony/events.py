@@ -60,6 +60,9 @@ class EventName:
     MPC_RECORDING_COMPLETED = "MPCRecordingCompleted"
     PARTICIPANT_RECORDING_INITIATED = "ParticipantRecordingInitiated"
     PARTICIPANT_RECORDING_COMPLETED = "ParticipantRecordingCompleted"
+    # IVR flow voicemail: same fields as MPCRecordingCompleted; RecordingURL is
+    # the voicemail download (``calls.download_voicemail``).
+    VOICEMAIL_RECORDED = "VoicemailRecorded"
 
 
 class DigitsRequest(BaseModel):
