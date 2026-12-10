@@ -8,6 +8,10 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-10
+
+Telephony: one typed attach / detach / `calls.create`, `calls.connect`, call records, call-window errors and queued calls, and multi-party rooms (preview). Some calls that used to reach the server now raise `ValueError` first (see Changed).
+
 ### Deprecated
 - `client.calls.create` now emits a `DeprecationWarning` naming `client.telephony.calls.create(from_, to, agent_id=...)`. It keeps working with unchanged behavior and will be removed in a later release.
 
@@ -20,13 +24,20 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 - The blocking `Client` now has `client.telephony.rooms` (it was only on the async client) and `client.telephony.records`.
 - Preview: multi-party rooms, `client.telephony.rooms` (needs rooms switched on for the org and an Unpod backend with the rooms routes). `create`, `list`, `get`, `end`; members `add_phone`, `add_bot`, `remove_member`, `mute` / `unmute`, `hold` / `unhold`, `set_role`; `create_token` for browsers (`RoomToken` with `join_url` and TURN `ice_servers`); `start_recording` / `stop_recording`. Models `Room`, `RoomMember`, `RoomMemberAdded`, `RoomToken`, `RoomRecording`. `TelephonyAPIError` 403 `rooms_disabled` when rooms are off.
 - `AnswerResponse.multi_party_call(name, *, role=)`: an answer URL puts the call into the org's room `name` (`<MultiPartyCall>`).
-- `TelephonyAPIError.retry_after`: the response's `Retry-After` in seconds (else `None`). A `429` from `calls.create` / `calls.add_participant` (the org's call limit, message "channel limit reached", or its calls-per-second limit, message "CPS limit reached") and a `503` at node capacity carry it; wait that long before retrying. Needs an Unpod backend that passes the header through.
-
+- `TelephonyAPIError.retry_after`: the response's `Retry-After` in seconds (else `None`). A `429` from `calls.create` / `calls.add_participant` (the org's call window, `limit="calls_per_window"`, or for an org without a window its calls-per-second limit, message "CPS limit reached") and a `503` `node_capacity` carry it; wait that long before retrying. A `403` "channel limit reached" (channels full) carries no `Retry-After`. Needs an Unpod backend that passes the header through.
 - Call window: `calls.create()` can return `state="queued"` with `TelephonyCall.queue_position` when the org's call window is full. `TelephonyAPIError` gains `rate_limit`, `rate_limit_remaining`, `channels_free` (from the `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-Channels-Free` headers) and `limit`, `limit_value`, `window_secs`, `channels_total`, `channels_live`, `queued` (from the body), all `None` when absent. A 429 `limit="calls_per_window"` is the window; a 403 "channel limit reached" is channels full; branch on `code` / `limit`.
 
 ### Changed
-- Docs only: `calls.add_participant` takes more than two participants when rooms are on for the org (the call moves into a room; before, a third was always 409), and `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
+- Docs only: `calls.add_participant` takes more than two participants when rooms are on for the org (the call moves into a room; before, a third was always 409). A refused extra participant raises `TelephonyAPIError` with the reason in `code`: 403 `rooms_disabled` (rooms are off for the org), 409 `stream_active` (stop the call's stream first) or 409 `participant_limit` (the room is full). And `calls.mute` is described as the real mute it now is (the leg still hears, nobody hears it).
 - Checks before any request (found testing 0.7.2.dev1): `client.numbers.attach(numbers, "foo")` with an unknown `type` and an E.164 number or list now raises `ValueError` instead of attaching to an agent named `foo` (pass `agent_id=` by keyword for the old form with an E.164 number). `client.telephony.numbers.attach` raises `ValueError` for an unknown `attach_type`, for `attach_type="pipeline"` without `pipe_id`, and for `attach_type="human_call"` with an agent. Every `client.telephony.applications` call raises `ValueError` when `application_id` is not a whole number (`applications.get("abc")` used to reach the server and return an HTML 404).
+
+### Requires
+- No backend change for typed attach / detach and typed `calls.create` (they use the existing routes).
+- An Unpod backend with the connect route (`calls.connect`), the `/cdr/` records (`telephony.records`), the call-window fields and headers (queued calls, `rate_limit`, `channels_free`, ...) and `Retry-After` passed through.
+- Rooms: the rooms routes on the backend and rooms switched on for the org.
+
+### Known issues
+- Rooms are a preview: the rooms backend runs on QA only and is not deployed on prod yet. Phone-to-browser audio inside a room is unresolved (QA report).
 
 ## [0.7.2] - 2026-12-03
 
