@@ -233,16 +233,40 @@ async def test_attach_and_detach_set_only_the_numbers_flow():
     assert res.ivr_flow is None and res.sync_state == "pending"
 
 
+_ATTACH_ERRORS = [
+    # An unknown flow, or another org's: the server's 400 bad_request.
+    (
+        400,
+        {
+            "detail": "bad_request",
+            "message": "ivr_flow must be the id of one of the organization's IVR flows",
+        },
+        "bad_request",
+    ),
+    # 404 only for a number the org does not own.
+    (404, {"detail": "not_found"}, "not_found"),
+    # A number linked to a telephony application.
+    (
+        409,
+        {"detail": "number_has_application", "message": "unlink it"},
+        "number_has_application",
+    ),
+]
+
+
 @pytest.mark.anyio
-async def test_attach_unknown_flow_maps_to_api_error():
+@pytest.mark.parametrize("status,body,code", _ATTACH_ERRORS)
+async def test_attach_errors_map_to_api_error(status, body, code):
     req = httpx.Request("PUT", "https://x.test/sbc/v1/dids/%2B9180/ivr-flow")
-    resp = httpx.Response(
-        404, request=req, json={"error": "no such flow", "code": "not_found"}
+    resp = httpx.Response(status, request=req, json=body)
+    http = _FakeHTTP(
+        error=httpx.HTTPStatusError(str(status), request=req, response=resp)
     )
-    http = _FakeHTTP(error=httpx.HTTPStatusError("404", request=req, response=resp))
     with pytest.raises(TelephonyAPIError) as exc:
         await TelephonyNamespace(http).ivr_flows.attach("+9180", 99)
-    assert exc.value.status_code == 404 and exc.value.code == "not_found"
+    assert exc.value.status_code == status and exc.value.code == code
+    if "message" in body:
+        assert exc.value.message == body["message"]
 
 
 def test_sync_client_exposes_ivr_flows():

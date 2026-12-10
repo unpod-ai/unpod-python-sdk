@@ -2,21 +2,22 @@
 
 An IVR flow is a call menu you build once and attach to a number: greet the
 caller, take a key press, check opening hours, collect digits, call your API,
-transfer, take a voicemail, hang up. The call server runs it, so no answer URL
-of yours is involved.
+transfer, hang up. The call server runs it, so no answer URL of yours is
+involved.
 
 A flow is a flat list of nodes. Each node names where each of its outputs goes
 in ``to`` (output key -> target node id). Node types and their outputs:
 
 - ``start``: ``next``
 - ``play``: speaks ``prompt`` (an http(s) URL plays that file); ``next``
-- ``menu``: one key press (``prompt``, ``timeout``, ``retries``); the key, ``invalid``, ``timeout``
+- ``menu``: one key press (``prompt``, ``timeout``, ``retries``); the key, ``invalid``, ``timeout``.
+  A key pressed during the prompt (or a ``play`` just before) is taken at once.
 - ``hours``: ``open`` <= now < ``close`` on ``days`` (0=Sun..6=Sat) in the flow's timezone; ``open`` / ``closed``
-- ``input``: ``digits`` digits (``#`` ends), stored in ``var``; ``valid`` / ``invalid``
+- ``input``: up to ``digits`` digits (0-9 only; ``#`` ends), stored in ``var``; ``valid`` / ``invalid``
 - ``api``: an HTTP request to ``endpoint``; ``success`` / ``failure``
 - ``transfer``: dial ``number`` (``hold`` music while ringing); ``no answer``
 - ``forward``: dial ``number``; the call ends with that leg
-- ``voicemail``: ``prompt`` then a recording; ``next``
+- ``voicemail``: not available yet; a flow with one is refused on save (400)
 - ``hangup``: ``prompt`` then hang up
 
 Prompts fill ``{var}`` from collected variables. An output left unconnected
@@ -75,7 +76,10 @@ class IvrFlowNode(BaseModel):
 
 class IvrFlow(BaseModel):
     """A stored flow. ``flow`` is ``{"nodes": [...]}`` as saved; ``sbc_id`` is
-    the flow's id on the call server."""
+    the flow's id on the call server. ``sync_state`` is ``"synced"`` once the
+    call server has the latest save, ``"pending"`` while it is being retried.
+    ``node_count`` is the number of nodes (also set on :meth:`IvrFlowsResource.list`
+    items, which carry no ``flow``)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -84,6 +88,8 @@ class IvrFlow(BaseModel):
     timezone: str | None = None
     flow: dict[str, Any] = Field(default_factory=dict)
     sbc_id: str | None = None
+    sync_state: str | None = None
+    node_count: int | None = None
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -149,7 +155,9 @@ class IvrFlowsResource:
         return IvrFlow(**unwrap_data(resp))
 
     async def list(self) -> list[IvrFlow]:
-        """Your org's flows."""
+        """Your org's flows, without their nodes: ``flow`` is empty and
+        ``nodes`` is ``[]`` on each item (``node_count`` says how many there
+        are). Use :meth:`get` for a flow's nodes."""
         resp = await _call(self._http.get(_path("list_ivr_flows")))
         data = unwrap_data(resp)
         if isinstance(data, dict):

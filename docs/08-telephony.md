@@ -527,7 +527,7 @@ exclusive (passing both raises `ValueError` before any request).
 
 An IVR flow is a call menu the call server runs for you: greet the caller,
 take a key press, check opening hours, collect digits, call your API,
-transfer, take a voicemail, hang up. No answer URL of yours is involved.
+transfer, hang up. No answer URL of yours is involved.
 
 A flow is `{"nodes": [...]}`. Each node has an `id`, a `type` and `to`, which
 maps each of its outputs to the next node's id; an output left unconnected
@@ -537,13 +537,13 @@ ends the call.
 |---|---|---|
 | `start` | | `next` |
 | `play` | `prompt` (text, or an http(s) URL to play) | `next` |
-| `menu` | `prompt`, `opts`, `retries`, `timeout` | each key, `invalid`, `timeout` |
+| `menu` | `prompt`, `opts`, `retries`, `timeout`; a key pressed during the prompt (or a `play` just before) is taken at once | each key, `invalid`, `timeout` |
 | `hours` | `open`, `close` (`"HH:MM"`), `days` (0=Sun..6=Sat), in the flow's `timezone` | `open`, `closed` |
-| `input` | `prompt`, `digits`, `var` | `valid`, `invalid` |
+| `input` | `prompt`, `digits` (up to this many, 0-9 only; `#` ends), `var` | `valid`, `invalid` |
 | `api` | `endpoint` | `success`, `failure` |
 | `transfer` | `number`, `hold` (music while ringing) | `no answer` |
 | `forward` | `number` | |
-| `voicemail` | `prompt` | `next` |
+| `voicemail` | Not available yet: a flow with a `voicemail` node is refused on save (400) | |
 | `hangup` | `prompt` | |
 
 Prompts fill `{var}` from collected variables.
@@ -579,6 +579,11 @@ print([n.type for n in (await flows.get(flow.id)).nodes])
   replaces the number's whole inbound config and drops its callbacks. A trunk
   takes `ivr_flow` through `inbound.set_trunk`.
 - Nodes can be dicts or `IvrFlowNode`; `flow` can also be the bare node list.
+- `IvrFlow.sync_state` is `"synced"` once the call server has the latest save,
+  `"pending"` while it is retried. `list()` items carry no nodes (`flow` is
+  empty); `node_count` says how many there are. Use `get(flow_id)` for the nodes.
+- `attach` with an unknown flow, or another org's, answers 400 `bad_request`;
+  404 means the number is not one of your org's.
 - The server checks a flow when you save it: a bad flow answers 400 naming the node.
 - A flow still used by a number or trunk cannot be deleted (409 `TelephonyAPIError`).
 - Calls in progress take an edited flow at their next step.
