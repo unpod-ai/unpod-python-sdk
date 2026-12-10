@@ -416,8 +416,12 @@ class NumbersResource:
                 "attach_type='pipeline' needs pipe_id; to attach a supervoice agent use "
                 "client.telephony.attach(numbers, 'agent', agent_id=...)"
             )
-        if attach_type == "human_call" and (agent_id is not None or pipe_id is not None):
-            raise ValueError("a human_call number has no agent: omit agent_id and pipe_id")
+        if attach_type == "human_call" and (
+            agent_id is not None or pipe_id is not None
+        ):
+            raise ValueError(
+                "a human_call number has no agent: omit agent_id and pipe_id"
+            )
         body: dict = {"numbers": _as_number_list(numbers)}
         if agent_id is not None:
             body["agent_id"] = agent_id

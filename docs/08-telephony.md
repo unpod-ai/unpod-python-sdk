@@ -378,8 +378,11 @@ first leg's `Answered` event arrives, instead of right after `create`.
 
 ```python
 call = client.telephony.calls.connect(
-    "+919800000001", "+919800000002", "+918069760248",
-    wait_url="real", to_failed_playback_url="https://example.com/sorry.wav",
+    "+919800000001",
+    "+919800000002",
+    "+918069760248",
+    wait_url="real",
+    to_failed_playback_url="https://example.com/sorry.wav",
     custom_field="order_42",
 )
 ```
@@ -456,17 +459,19 @@ call raises `TelephonyAPIError` 403 `rooms_disabled`.
 rooms = client.telephony.rooms
 room = await rooms.create(name="standup")
 await rooms.add_phone(room.room_id, FROM, "+919811111111", member_id="alice")
-await rooms.add_bot(room.room_id, "wss://bot.example.com/ws", member_id="notes", role="listener")
+await rooms.add_bot(
+    room.room_id, "wss://bot.example.com/ws", member_id="notes", role="listener"
+)
 
 # A browser: mint a token server-side, hand it to the page
 tok = await rooms.create_token(room.room_id, "browser-1")
 # page: joinRoom({ joinUrl: tok.join_url, token: tok.token, iceServers: tok.ice_servers })
 
-await rooms.mute(room.room_id, "alice")          # still hears, not heard
-await rooms.hold(room.room_id, "alice")          # neither hears nor is heard
+await rooms.mute(room.room_id, "alice")  # still hears, not heard
+await rooms.hold(room.room_id, "alice")  # neither hears nor is heard
 await rooms.set_role(room.room_id, "notes", "speaker")
 rec = await rooms.start_recording(room.room_id, per_participant=True)
-await rooms.end(room.room_id)                     # hangs up phones, drops browsers and bots
+await rooms.end(room.room_id)  # hangs up phones, drops browsers and bots
 ```
 
 - A phone member dials from one of your numbers (same rules, limits and call
