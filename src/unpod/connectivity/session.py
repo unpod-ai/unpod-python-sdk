@@ -525,11 +525,12 @@ class Session:
 
 
 def _is_superdialog_type(obj: Any) -> bool:
-    """Check if obj is a superdialog DialogMachine or LLMAgent."""
+    """Check if obj is a superdialog DialogMachine, LLMAgent or PromptAgent."""
     cls = obj.__class__
     module = getattr(cls, "__module__", "") or ""
     name = cls.__name__
     return module.startswith("superdialog") and name in (
         "DialogMachine",
         "LLMAgent",
+        "PromptAgent",
     )

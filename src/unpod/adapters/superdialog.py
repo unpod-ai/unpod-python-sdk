@@ -1,16 +1,23 @@
-"""SuperDialogAdapter — wraps superdialog.DialogMachine / LLMAgent."""
+"""SuperDialogAdapter — wraps superdialog.DialogMachine / LLMAgent / PromptAgent."""
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import logging
+from types import SimpleNamespace
 from typing import Any, AsyncIterator
+
+_log = logging.getLogger(__name__)
 
 
 class SuperDialogAdapter:
-    """Thin adapter around a superdialog DialogMachine or LLMAgent."""
+    """Thin adapter around a superdialog DialogMachine, LLMAgent or PromptAgent."""
 
     def __init__(self, dm: Any) -> None:
         self._dm = dm
+        #: Scheduled LLM callbacks from PromptAgent rounds, held until done.
+        self._round_tasks: set[asyncio.Task[None]] = set()
         turn = getattr(dm, "turn", None)
         try:
             self._dm_accepts_language = (
@@ -40,6 +47,12 @@ class SuperDialogAdapter:
         fn = getattr(self._dm, "mark_interrupted", None)
         if callable(fn):
             fn(heard_text)
+            return
+        # PromptAgent has the same job under another name. With no heard text
+        # it already recorded only what it streamed, so there is nothing to fix.
+        correct = getattr(self._dm, "correct_last_reply", None)
+        if callable(correct) and heard_text is not None:
+            correct(heard_text)
 
     # --- superdialog-specific helpers ---
 
@@ -67,6 +80,11 @@ class SuperDialogAdapter:
         dm_register = getattr(self._dm, "register_llm_callback", None)
         if callable(dm_register):
             dm_register(fn)
+            return
+        # PromptAgent reports each provider call through its round hook.
+        hooks = getattr(self._dm, "hooks", None)
+        if hooks is not None and hasattr(hooks, "on_round_end"):
+            hooks.on_round_end = self._report_round
             return
         # Fallback (graph-only): older superdialog without register_llm_callback.
         _adapter = getattr(self._dm, "_adapter", None)
@@ -97,6 +115,36 @@ class SuperDialogAdapter:
             kwargs["language"] = language
         async for chunk in await self._dm.turn(text, **kwargs):
             yield chunk.text
+
+    def _report_round(self, rec: Any) -> None:
+        """PromptAgent's ``on_round_end``: one provider call as the session's LLM
+        event (tokens for the usage ledger, a span for observability).
+
+        Synchronous, and it can run while a barge-in closes the stream, so the
+        async callback is scheduled rather than awaited.
+        """
+        usage = rec.usage or {}
+        event = SimpleNamespace(
+            call_type="generate_reply",
+            node_id="prompt",
+            model=rec.model,
+            latency_ms=(rec.ended - rec.started) * 1000.0,
+            prompt_messages=rec.messages,
+            response_json=rec.tool_calls or None,
+            tokens_in=int(usage.get("prompt_tokens") or 0),
+            tokens_out=int(usage.get("completion_tokens") or 0),
+            cached=int(usage.get("cache_read_tokens") or 0),
+            cache_write=int(usage.get("cache_write_tokens") or 0),
+        )
+        task = asyncio.get_running_loop().create_task(self._deliver(event))
+        self._round_tasks.add(task)
+        task.add_done_callback(self._round_tasks.discard)
+
+    async def _deliver(self, event: Any) -> None:
+        try:
+            await self._llm_callback(event)
+        except Exception as exc:  # noqa: BLE001 — metering must not break a call
+            _log.warning("LLM callback failed for a PromptAgent round: %s", exc)
 
     @property
     def state(self) -> dict:
