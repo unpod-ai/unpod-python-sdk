@@ -251,6 +251,47 @@ class StateEvent(BaseModel):
     turn_id: int = 0
 
 
+class TakeBackEvent(BaseModel):
+    """Worker -> brain: correct the brain's last reply.
+
+    The worker took back part of what the brain said (for example a guard
+    cut a claim), so ``spoken`` is what the caller actually heard and
+    ``note`` says why. Sent only to a brain whose hello announced the
+    ``take_back`` capability. ``extra`` is allowed for forward-compatibility.
+    """
+
+    model_config = {"extra": "allow"}
+
+    event: Literal["take_back"] = "take_back"
+    spoken: str = ""
+    note: str = ""
+    turn_id: int = 0
+
+
+class GuardBlockedEvent(BaseModel):
+    """Worker -> brain: the worker's response guard cut a claim from a turn.
+
+    ``spoken`` is what the caller heard of that turn and ``claims`` the labels
+    cut (e.g. ``total``, ``booking``); the cut text itself is never sent.
+    ``mismatch``: a backing tool succeeded, only the amount was not one it
+    returned. ``answered``: the turn went on to speak the grounded answer.
+    ``recover`` asks for one extra model round with no caller turn, whose
+    reply carries ``turn_id``. Sent only to a brain whose hello announced the
+    ``guard_recovery`` capability. ``extra`` is allowed for
+    forward-compatibility.
+    """
+
+    model_config = {"extra": "allow"}
+
+    event: Literal["guard.blocked"] = "guard.blocked"
+    turn_id: int
+    spoken: str = ""
+    claims: list[str] = Field(default_factory=list)
+    mismatch: bool = False
+    answered: bool = False
+    recover: bool = False
+
+
 # -- Downstream (session -> bridge) --
 
 
@@ -259,12 +300,16 @@ class AgentTextDeltaEvent(BaseModel):
 
     event: Literal["agent.text.delta"] = "agent.text.delta"
     text: str
+    #: The worker's turn this text answers; 0 means its current turn.
+    turn_id: int = 0
 
 
 class AgentTextEndEvent(BaseModel):
     """End of agent text stream."""
 
     event: Literal["agent.text.end"] = "agent.text.end"
+    #: The worker's turn that ended; 0 means its current turn.
+    turn_id: int = 0
 
 
 class AgentSayVerb(BaseModel):
@@ -335,6 +380,20 @@ class AgentMergeVerb(BaseModel):
     source_session_id: str
 
 
+class ToolLogVerb(BaseModel):
+    """Brain -> worker: the before-call tool log, sent once after hello."""
+
+    event: Literal["tool_log"] = "tool_log"
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class JobResultVerb(BaseModel):
+    """Brain -> job bridge: the result of a non-call job (eval, text)."""
+
+    event: Literal["job.result"] = "job.result"
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 # -- Handshake --
 
 
@@ -345,6 +404,9 @@ class HelloEvent(BaseModel):
     protocol_version: int
     supported_events: list[str] = Field(default_factory=list)
     supported_verbs: list[str] = Field(default_factory=list)
+    #: Optional features this brain handles (e.g. ``guard_recovery``,
+    #: ``take_back``). Empty from an older SDK.
+    capabilities: list[str] = Field(default_factory=list)
 
 
 class HelloAckEvent(BaseModel):
@@ -385,6 +447,8 @@ BridgeEvent = Union[
     MetricEvent,
     TurnMetricsEvent,
     StateEvent,
+    TakeBackEvent,
+    GuardBlockedEvent,
     AgentTextDeltaEvent,
     AgentTextEndEvent,
     AgentSayVerb,
@@ -394,6 +458,8 @@ BridgeEvent = Union[
     AgentAddParticipantVerb,
     AgentRemoveParticipantVerb,
     AgentMergeVerb,
+    ToolLogVerb,
+    JobResultVerb,
     HelloEvent,
     HelloAckEvent,
     CallStartedEvent,
@@ -406,6 +472,8 @@ _BRIDGE_EVENT_MAP: dict[str, type[BaseModel]] = {
     "metric": MetricEvent,
     "turn.metrics": TurnMetricsEvent,
     "state": StateEvent,
+    "take_back": TakeBackEvent,
+    "guard.blocked": GuardBlockedEvent,
     "agent.text.delta": AgentTextDeltaEvent,
     "agent.text.end": AgentTextEndEvent,
     "agent.say": AgentSayVerb,
@@ -415,6 +483,8 @@ _BRIDGE_EVENT_MAP: dict[str, type[BaseModel]] = {
     "agent.add_participant": AgentAddParticipantVerb,
     "agent.remove_participant": AgentRemoveParticipantVerb,
     "agent.merge": AgentMergeVerb,
+    "tool_log": ToolLogVerb,
+    "job.result": JobResultVerb,
     "hello": HelloEvent,
     "hello.ack": HelloAckEvent,
     "call.started": CallStartedEvent,

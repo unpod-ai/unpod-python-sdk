@@ -57,6 +57,8 @@ _SUPPORTED_EVENTS = [
     "turn.metrics",
     "state",
     "call.started",
+    "take_back",
+    "guard.blocked",
 ]
 _SUPPORTED_VERBS = [
     "agent.text.delta",
@@ -68,6 +70,8 @@ _SUPPORTED_VERBS = [
     "agent.add_participant",
     "agent.remove_participant",
     "agent.merge",
+    "tool_log",
+    "job.result",
 ]
 
 _NUMBER_KEYS = (
@@ -122,8 +126,12 @@ def _context_from_call_started(
     *,
     agent_id: str,
     session: Session,
+    assign_state: Any = None,
 ) -> CallContext:
-    """Build the developer-facing call context from a call.started event."""
+    """Build the developer-facing call context from a call.started event.
+
+    ``assign_state`` goes to its own field and never into ``data``.
+    """
     metadata = started.metadata or {}
     data = metadata.get("data")
     if isinstance(data, dict):
@@ -172,6 +180,7 @@ def _context_from_call_started(
         data=data,
         session=session,
         runner_id=agent_id,
+        assign_state=assign_state,
     )
 
 
@@ -184,6 +193,8 @@ async def handle_bridge_connection(
     on_call_start: Callable[[CallContext], Awaitable[None]] | None = None,
     on_call_end: Callable[[CallContext, str], Awaitable[None]] | None = None,
     handshake_timeout_s: float = _HANDSHAKE_TIMEOUT_S,
+    assign_state: Any = None,
+    capabilities: list[str] | None = None,
 ) -> None:
     """Handle a single inbound per-call bridge connection.
 
@@ -207,6 +218,9 @@ async def handle_bridge_connection(
         handshake_timeout_s: Max seconds to wait for the client to send
             ``hello.ack`` then ``call.started``. On timeout the connection
             is closed and counts as neither completed nor failed.
+        assign_state: The runner's ``on_assign`` result, set on
+            ``CallContext.assign_state`` (never copied into ``data``).
+        capabilities: Announced in the hello (``HelloEvent.capabilities``).
     """
     ctx: CallContext | None = None
     final_state = "ended"
@@ -223,6 +237,7 @@ async def handle_bridge_connection(
             protocol_version=_PROTOCOL_VERSION,
             supported_events=list(_SUPPORTED_EVENTS),
             supported_verbs=list(_SUPPORTED_VERBS),
+            capabilities=list(capabilities or []),
         )
         await ws.send(hello.model_dump_json())
         logger.debug(
@@ -267,7 +282,9 @@ async def handle_bridge_connection(
 
         transport = _ServerTransport(ws)
         session = Session(bridge=transport)
-        ctx = _context_from_call_started(started, agent_id=agent_id, session=session)
+        ctx = _context_from_call_started(
+            started, agent_id=agent_id, session=session, assign_state=assign_state
+        )
         logger.info(
             "handshake complete session_id=%s job_id=%s room=%s — running entrypoint",
             getattr(ctx, "session_id", ""),

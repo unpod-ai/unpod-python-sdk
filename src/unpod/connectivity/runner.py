@@ -21,6 +21,7 @@ from unpod._protocol import (
     JobAck,
     JobAssign,
     JobCancel,
+    JobCompleted,
     Register,
     Registered,
     parse_dispatch_frame,
@@ -65,6 +66,23 @@ def _is_ip_literal(host: str) -> bool:
     return True
 
 
+def _job_capabilities(assign_state: Any) -> list[str] | None:
+    """Per-job hello capabilities named by an ``on_assign`` result, or None.
+
+    ``assign_state["capabilities"]`` for a dict, else
+    ``assign_state.capabilities``; used only when it is a list of strings
+    (an empty list counts, and announces none). Anything else means "use the
+    runner's ``hello_capabilities``".
+    """
+    if isinstance(assign_state, dict):
+        caps = assign_state.get("capabilities")
+    else:
+        caps = getattr(assign_state, "capabilities", None)
+    if isinstance(caps, list) and all(isinstance(c, str) for c in caps):
+        return list(caps)
+    return None
+
+
 class _TransportRejected(ConnectionError):
     """The orchestrator did not acknowledge the requested transport.
 
@@ -99,6 +117,9 @@ class AgentRunner:
         agent_secret: str | None = None,
         transport: str = "dial_out",
         org_handle: str | None = None,
+        service_key: str | None = None,
+        on_assign: Callable[[JobAssign], Awaitable[Any]] | None = None,
+        hello_capabilities: list[str] | None = None,
     ) -> None:
         if transport not in ("dial_out", "serve"):
             raise ValueError(
@@ -108,19 +129,45 @@ class AgentRunner:
         self._entrypoint = entrypoint
         self._agent_id = agent_id
         self._worker_id = f"{agent_id}#{uuid.uuid4().hex[:8]}"
-        # The developer's Django platform token plus their org. The orchestrator
-        # verifies the pair by asking Django, so a runner needs no supervoice
-        # API key — the one credential a developer already has is enough.
-        self._platform_token = platform_token or os.environ.get("UNPOD_PLATFORM_TOKEN")
-        if not self._platform_token:
+        # Two login forms. A service key (internal pools) is sent as a Bearer
+        # key and wins outright: UNPOD_PLATFORM_TOKEN / UNPOD_ORG_HANDLE are
+        # then ignored. Otherwise the developer's Django platform token plus
+        # their org; the orchestrator verifies the pair by asking Django, so a
+        # tenant runner needs no supervoice API key.
+        if service_key and platform_token:
             raise ValueError(
-                "platform_token required (pass directly or set UNPOD_PLATFORM_TOKEN)"
+                "pass either service_key or platform_token (+ org_handle), not both"
             )
-        self._org_handle = org_handle or os.environ.get("UNPOD_ORG_HANDLE")
-        if not self._org_handle:
-            raise ValueError(
-                "org_handle required (pass directly or set UNPOD_ORG_HANDLE)"
+        self._service_key = service_key or None
+        self._platform_token: str | None = None
+        self._org_handle: str | None = None
+        if self._service_key is None:
+            self._platform_token = platform_token or os.environ.get(
+                "UNPOD_PLATFORM_TOKEN"
             )
+            if not self._platform_token:
+                raise ValueError(
+                    "platform_token required (pass directly or set "
+                    "UNPOD_PLATFORM_TOKEN, with org_handle / UNPOD_ORG_HANDLE), "
+                    "or pass service_key"
+                )
+            self._org_handle = org_handle or os.environ.get("UNPOD_ORG_HANDLE")
+            if not self._org_handle:
+                raise ValueError(
+                    "org_handle required with platform_token (pass directly or "
+                    "set UNPOD_ORG_HANDLE), or pass service_key instead"
+                )
+        # Awaited with each accepted JobAssign after job.ack and before the
+        # bridge dial; its return value reaches the entrypoint as
+        # CallContext.assign_state. If it raises, the job fails and no dial
+        # is made. If the value carries ``capabilities`` (a dict key or an
+        # attribute) that is a list of strings, that list is this job's hello
+        # capabilities instead of ``hello_capabilities`` (see
+        # _job_capabilities).
+        self._on_assign = on_assign
+        # Announced in the bridge hello (HelloEvent.capabilities) for jobs
+        # whose on_assign result names none of its own.
+        self._hello_capabilities = list(hello_capabilities or [])
         self._max_concurrent = (
             max_concurrent_calls if max_concurrent_calls is not None else max_sessions
         )
@@ -286,7 +333,8 @@ class AgentRunner:
                     # instead of looping forever with nothing in the log.
                     logger.error(
                         "control: orchestrator refused the connection "
-                        "(close %d) — check UNPOD_PLATFORM_TOKEN and "
+                        "(close %d) — check the runner credential: "
+                        "service_key, or UNPOD_PLATFORM_TOKEN and "
                         "UNPOD_ORG_HANDLE; not retrying",
                         code,
                     )
@@ -353,7 +401,14 @@ class AgentRunner:
     # ------------------------------------------------------------------
 
     def _auth_headers(self) -> dict[str, str]:
-        """Credentials for the control socket: platform token + the org it acts in."""
+        """Credentials for the control socket.
+
+        A service key as a Bearer key, or the platform token + the org it
+        acts in.
+        """
+        if self._service_key is not None:
+            return {"Authorization": f"Bearer {self._service_key}"}
+        assert self._platform_token is not None and self._org_handle is not None
         return {
             "Authorization": f"Token {self._platform_token}",
             "Org-Handle": self._org_handle,
@@ -473,11 +528,58 @@ class AgentRunner:
         await ws.send(ack.model_dump_json())
         if reason is not None:
             return
-        task = asyncio.create_task(self._dial_for_job(assign))
+        task = asyncio.create_task(self._run_job(ws, assign))
         self._jobs[assign.job_id] = task
         task.add_done_callback(lambda _t: self._jobs.pop(assign.job_id, None))
 
-    async def _dial_for_job(self, assign: JobAssign) -> None:
+    async def _run_job(self, ws: Any, assign: JobAssign) -> None:
+        """One accepted job: the ``on_assign`` hook (if any), then the dial.
+
+        The hook runs inside the job task, not inline in ``_handle_assign``,
+        so a slow hook never stalls the control socket and ``job.cancel``
+        cancels it like a dial. ``job.ack`` has already been sent.
+        """
+        if self._on_assign is None:
+            await self._dial_for_job(assign)
+            return
+        started = time.monotonic()
+        try:
+            assign_state = await self._on_assign(assign)
+        except asyncio.CancelledError:
+            logger.info("on_assign cancelled job_id=%s", assign.job_id)
+            raise
+        except Exception:  # noqa: BLE001 — a bad job never kills the runner
+            logger.exception(
+                "on_assign raised job_id=%s — failing the job, no dial",
+                assign.job_id,
+            )
+            failed = JobCompleted(
+                job_id=assign.job_id,
+                final_state="failed",
+                duration_s=time.monotonic() - started,
+            )
+            try:
+                await ws.send(failed.model_dump_json())
+            except Exception as e:  # noqa: BLE001 — control link may be gone
+                logger.warning(
+                    "could not report failed job_id=%s (%s: %s)",
+                    assign.job_id,
+                    type(e).__name__,
+                    e,
+                )
+            return
+        await self._dial_for_job(
+            assign,
+            assign_state=assign_state,
+            capabilities=_job_capabilities(assign_state),
+        )
+
+    async def _dial_for_job(
+        self,
+        assign: JobAssign,
+        assign_state: Any = None,
+        capabilities: list[str] | None = None,
+    ) -> None:
         """Dial the worker's bridge; bounded retry on connect/handshake failure.
 
         The retry covers the pre-handshake window only: transient network
@@ -510,6 +612,12 @@ class AgentRunner:
                     agent_id=self._agent_id,
                     on_call_start=self._track_call_start,
                     on_call_end=self._track_call_end,
+                    assign_state=assign_state,
+                    capabilities=(
+                        capabilities
+                        if capabilities is not None
+                        else self._hello_capabilities
+                    ),
                 )
                 # Reached only when the bridge socket closed. The dialer does
                 # NOT redial mid-call, so from here the worker is talking to

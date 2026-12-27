@@ -21,6 +21,8 @@ VALID_EVENTS: frozenset[str] = frozenset(
         "interruption",
         "metric",
         "state",
+        "take_back",
+        "guard_blocked",
         "call_end",
         "error",
         "llm_call",

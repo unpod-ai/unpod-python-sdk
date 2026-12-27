@@ -27,3 +27,7 @@ class CallContext:
     room: dict[str, Any] = field(default_factory=dict)
     """LiveKit room metadata ({url, token, name}) from dispatch. Informational
     only — the supervoice worker owns media; the SDK brain is text-only."""
+    assign_state: Any = None
+    """What the runner's ``on_assign`` hook returned for this call's job
+    (``None`` without a hook). Server-side state, kept apart from ``data``,
+    which is built from the caller's own payload."""

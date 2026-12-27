@@ -14,7 +14,7 @@ pending call.
 
 from __future__ import annotations
 
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from unpod._logging import get_logger, redact_url
@@ -47,8 +47,15 @@ async def dial_bridge(
     on_call_start: Callable[[CallContext], Awaitable[None]] | None = None,
     on_call_end: Callable[[CallContext, str], Awaitable[None]] | None = None,
     connect_timeout_s: float = _CONNECT_TIMEOUT_S,
+    assign_state: Any = None,
+    capabilities: list[str] | None = None,
 ) -> None:
-    """Dial the worker's bridge and drive one call to completion."""
+    """Dial the worker's bridge and drive one call to completion.
+
+    ``assign_state`` (the runner's ``on_assign`` result) reaches the
+    entrypoint as ``CallContext.assign_state``; ``capabilities`` go in the
+    bridge hello.
+    """
     import websockets
 
     safe_url = redact_url(bridge_url)
@@ -64,6 +71,8 @@ async def dial_bridge(
                 agent_id=agent_id,
                 on_call_start=on_call_start,
                 on_call_end=on_call_end,
+                assign_state=assign_state,
+                capabilities=capabilities,
             )
         finally:
             logger.debug("bridge socket closing %s", safe_url)
