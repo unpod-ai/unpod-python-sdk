@@ -254,7 +254,12 @@ class Playbook(Brain):
 
 
 class Prompt(Brain):
-    """A bare prompt. Runs as a one-node playbook; you deploy nothing."""
+    """A bare prompt; you deploy nothing.
+
+    Sent as the model's system prompt on every turn, with the agent's tools
+    offered for the model to call. No checkpoints: use :class:`Playbook` for
+    a staged conversation.
+    """
 
     type: str = "prompt"
 
