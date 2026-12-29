@@ -10,7 +10,11 @@ from unpod._protocol import (
     AgentSayVerb,
     AgentTextEndEvent,
     AgentTransferVerb,
+    GuardBlockedEvent,
+    JobResultVerb,
     StateEvent,
+    TakeBackEvent,
+    ToolLogVerb,
     TurnMetricsEvent,
 )
 from unpod.adapters.base import DialogAdapter
@@ -208,6 +212,16 @@ class Session:
         logger.info("verb agent.end_call reason=%s", reason)
         await self._bridge.send_verb(AgentEndCallVerb(reason=reason))
 
+    async def send_tool_log(self, entries: list[dict[str, Any]]) -> None:
+        """Send the before-call tool log to the worker (once, after hello)."""
+        logger.info("verb tool_log entries=%d", len(entries))
+        await self._bridge.send_verb(ToolLogVerb(entries=list(entries)))
+
+    async def send_job_result(self, payload: dict[str, Any]) -> None:
+        """Send a non-call job's result (job bridge only)."""
+        logger.info("verb job.result keys=%s", sorted(payload))
+        await self._bridge.send_verb(JobResultVerb(payload=dict(payload)))
+
     async def _handle_passive_event(self, event: Any) -> bool:
         """Handle observability-only events (metric/state/turn-metrics).
 
@@ -226,6 +240,12 @@ class Session:
             # never drives dialog. Mirrors the metric branch.
             await self._hooks.fire("state", event)
             return True
+        if isinstance(event, TakeBackEvent):
+            # The worker took back part of the last reply; the entrypoint
+            # repairs its history in the ``take_back`` hook. Safe mid-stream:
+            # it never starts a turn.
+            await self._hooks.fire("take_back", event)
+            return True
         if isinstance(event, TurnMetricsEvent):
             await self._obs.record_pipeline_scores(
                 turn_id=event.turn_id,
@@ -243,6 +263,41 @@ class Session:
                 ),
             )
             return True
+        return False
+
+    async def _handle_guard_blocked(self, event: GuardBlockedEvent) -> bool:
+        """Fire ``guard_blocked``; True when a recovery round should run.
+
+        The ``guard_blocked`` hook is where the entrypoint repairs history
+        (e.g. ``correct_last_reply(event.spoken, note)``). When the worker
+        asks for recovery, the round runs through the dialog adapter's
+        optional ``recover()`` (an async iterator of text, like ``stream``).
+        An adapter without one still ends the round the worker opened: the
+        worker holds its turn gate until it sees ``agent.text.end``.
+        """
+        logger.info(
+            "guard.blocked turn=%d claims=%s recover=%s",
+            event.turn_id,
+            event.claims,
+            event.recover,
+        )
+        await self._hooks.fire("guard_blocked", event)
+        if not event.recover:
+            return False
+        if callable(getattr(self._dialog_adapter, "recover", None)):
+            return True
+        logger.warning(
+            "guard.blocked asked for recovery but %s has no recover(); "
+            "ending the round",
+            type(self._dialog_adapter).__name__ if self._dialog_adapter else "none",
+        )
+        skip = getattr(self._dialog_adapter, "skip_recovery", None)
+        if callable(skip):
+            try:
+                skip()
+            except Exception:  # noqa: BLE001 — turn bookkeeping never ends a call
+                logger.exception("skip_recovery raised")
+        await self._bridge.send_verb(AgentTextEndEvent(turn_id=event.turn_id))
         return False
 
     async def _apply_interrupt(self, event: Any, *, mid_stream: bool) -> None:
@@ -336,29 +391,54 @@ class Session:
                 if await self._handle_passive_event(event):
                     continue
 
-                if isinstance(event, UserTextEvent):
-                    text = event.text
-                    language = (getattr(event, "extra", None) or {}).get("language")
-                    await self._hooks.fire("user_turn", text)
-                    self._turn_counter += 1
-                    logger.info(
-                        "turn %d user: %r%s",
-                        self._turn_counter,
-                        text[:120],
-                        f" (lang={language})" if language else "",
-                    )
-                    if self._dialog_adapter is None:
-                        logger.warning(
-                            "turn %d: no dialog adapter attached — the user "
-                            "said something and nothing will reply "
-                            "(set session.dialog_machine or handle user_turn)",
+                recovery: GuardBlockedEvent | None = None
+                if isinstance(event, GuardBlockedEvent):
+                    if not await self._handle_guard_blocked(event):
+                        continue
+                    recovery = event
+
+                if recovery is not None or isinstance(event, UserTextEvent):
+                    # 0 = the worker's current turn; a recovery round answers
+                    # the turn id the worker opened for it.
+                    wire_turn_id = 0
+                    if recovery is not None:
+                        text = ""
+                        language = None
+                        wire_turn_id = recovery.turn_id
+                        self._turn_counter += 1
+                        logger.info(
+                            "turn %d: guard recovery round (worker turn %d)",
                             self._turn_counter,
+                            wire_turn_id,
                         )
+                    else:
+                        assert isinstance(event, UserTextEvent)
+                        text = event.text
+                        language = (getattr(event, "extra", None) or {}).get("language")
+                        await self._hooks.fire("user_turn", text)
+                        self._turn_counter += 1
+                        logger.info(
+                            "turn %d user: %r%s",
+                            self._turn_counter,
+                            text[:120],
+                            f" (lang={language})" if language else "",
+                        )
+                        if self._dialog_adapter is None:
+                            logger.warning(
+                                "turn %d: no dialog adapter attached — the user "
+                                "said something and nothing will reply "
+                                "(set session.dialog_machine or handle user_turn)",
+                                self._turn_counter,
+                            )
                     if self._dialog_adapter is not None:
                         turn_id = self._turn_counter
                         self._obs.start_turn(turn_id, text)
                         full_text = ""
-                        stream = self._dialog_adapter.stream(text, language=language)
+                        stream = (
+                            self._dialog_adapter.recover()  # type: ignore[attr-defined]
+                            if recovery is not None
+                            else self._dialog_adapter.stream(text, language=language)
+                        )
                         chunk_task: asyncio.Task[Any] = asyncio.ensure_future(
                             stream.__anext__()
                         )
@@ -413,7 +493,9 @@ class Session:
                                     if chunk:
                                         full_text += chunk
                                         await self._bridge.send_verb(
-                                            AgentTextDeltaEvent(text=chunk)
+                                            AgentTextDeltaEvent(
+                                                text=chunk, turn_id=wire_turn_id
+                                            )
                                         )
                                     chunk_task = asyncio.ensure_future(
                                         stream.__anext__()
@@ -421,7 +503,9 @@ class Session:
                             # Sent exactly once per turn, interrupted or not —
                             # the worker's serial-era contract (it releases its
                             # turn gate on text.end).
-                            await self._bridge.send_verb(AgentTextEndEvent())
+                            await self._bridge.send_verb(
+                                AgentTextEndEvent(turn_id=wire_turn_id)
+                            )
                             if full_text:
                                 logger.info(
                                     "turn %d agent: %r", turn_id, full_text[:120]

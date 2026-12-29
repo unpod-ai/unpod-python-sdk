@@ -11,7 +11,9 @@ stream id and call id. Notes:
 
 Works across Pipecat 1.x: it does its own G.711 coding and resampling rather
 than the base-class helpers (Pipecat 1.16+) or ``pipecat.audio.utils``'s μ-law
-functions (deprecated in 1.16).
+functions (deprecated in 1.16), and ``serialize`` / ``deserialize`` return a
+list on Pipecat 1.19+ (single values are deprecated there) and one value or
+``None`` before it.
 """
 
 from __future__ import annotations
@@ -58,6 +60,24 @@ from unpod.telephony.stream import (
 
 if TYPE_CHECKING:
     from unpod.client import AsyncClient
+
+
+def _pipecat_returns_lists() -> bool:
+    """True on Pipecat 1.19+, where serialize/deserialize return lists.
+
+    From 1.19 the transports iterate the result and a single value is
+    deprecated (removed in 2.0); before 1.19 they expect one value or None.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        major, minor = (int(p) for p in version("pipecat-ai").split(".")[:2])
+    except (PackageNotFoundError, ValueError):
+        return True
+    return (major, minor) >= (1, 19)
+
+
+_RETURNS_LISTS = _pipecat_returns_lists()
 
 logger = logging.getLogger("unpod.pipecat")
 
@@ -182,7 +202,14 @@ class UnpodFrameSerializer(FrameSerializer):
 
     # ── pipeline → SBC ──────────────────────────────────────────────────────
 
-    async def serialize(self, frame: Frame) -> str | bytes | None:
+    async def serialize(self, frame: Frame) -> Any:
+        """The payload for ``frame``: a list on Pipecat 1.19+, else one or None."""
+        payload = await self._serialize_one(frame)
+        if _RETURNS_LISTS:
+            return [] if payload is None else [payload]
+        return payload
+
+    async def _serialize_one(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, (EndFrame, CancelFrame)):
             if self._params.auto_hang_up and not self._hangup_attempted:
                 self._hangup_attempted = True
@@ -265,7 +292,14 @@ class UnpodFrameSerializer(FrameSerializer):
 
     # ── SBC → pipeline ──────────────────────────────────────────────────────
 
-    async def deserialize(self, data: str | bytes) -> Frame | None:
+    async def deserialize(self, data: str | bytes) -> Any:
+        """The frame in ``data``: a list on Pipecat 1.19+, else one or None."""
+        frame = await self._deserialize_one(data)
+        if _RETURNS_LISTS:
+            return [] if frame is None else [frame]
+        return frame
+
+    async def _deserialize_one(self, data: str | bytes) -> Frame | None:
         message = decode_message(data)
         event = message.get("event")
         if event == "media":

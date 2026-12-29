@@ -106,6 +106,26 @@ async def _setup(serializer: UnpodFrameSerializer, rate: int = 16000) -> None:
     await serializer.setup(setup)
 
 
+def _one(result):  # type: ignore[no-untyped-def]
+    """One frame/payload or None from either serializer contract.
+
+    Pipecat 1.19+ returns a list (at most one item here); older Pipecat
+    returns the value itself or None.
+    """
+    if isinstance(result, list):
+        assert len(result) <= 1, result
+        return result[0] if result else None
+    return result
+
+
+async def _des(serializer: UnpodFrameSerializer, data):  # type: ignore[no-untyped-def]
+    return _one(await serializer.deserialize(data))
+
+
+async def _ser(serializer: UnpodFrameSerializer, frame):  # type: ignore[no-untyped-def]
+    return _one(await serializer.serialize(frame))
+
+
 class _Hangups:
     def __init__(self, exc: Exception | None = None):
         self.calls: list[str] = []
@@ -372,15 +392,42 @@ class TestSerializerConstruction:
         )
 
 
+class TestSerializerReturnContract:
+    """Lists on Pipecat 1.19+ (what its transports iterate), else one value."""
+
+    async def test_matches_the_installed_pipecat(self, recwarn):
+        from unpod.pipecat.serializer import _RETURNS_LISTS
+
+        ser = UnpodFrameSerializer("stream-1", "call-1", hangup=_Hangups())
+        await _setup(ser, 8000)
+        nothing = await ser.deserialize(json.dumps({"event": "stop"}))
+        cleared = await ser.serialize(InterruptionFrame())
+        if _RETURNS_LISTS:
+            assert nothing == []
+            assert isinstance(cleared, list) and len(cleared) == 1
+        else:
+            assert nothing is None
+            assert isinstance(cleared, str)
+        # No "single value is deprecated" warning from Pipecat.
+        assert not [w for w in recwarn if "deprecated since 1.19" in str(w.message)]
+
+    def test_version_gate(self, monkeypatch):
+        import importlib.metadata as md
+
+        import unpod.pipecat.serializer as mod
+
+        for ver, want in (("1.18.2", False), ("1.19.0", True), ("2.0.0", True)):
+            monkeypatch.setattr(md, "version", lambda _n, v=ver: v)
+            assert mod._pipecat_returns_lists() is want
+
+
 class TestSerializerAudio:
     async def test_mulaw_in_is_pcm_at_pipeline_rate(self):
         ser = UnpodFrameSerializer("stream-1", "call-1", hangup=_Hangups())
         await _setup(ser, 16000)
         # Pipecat 1.3's stream resampler releases ~100 ms at a time, so feed
         # 200 ms of 20 ms chunks and check what comes out.
-        frames = [
-            await ser.deserialize(_media(b"\x7f" * 160, seq=i)) for i in range(10)
-        ]
+        frames = [await _des(ser, _media(b"\x7f" * 160, seq=i)) for i in range(10)]
         frames = [f for f in frames if f is not None]
         assert frames and all(isinstance(f, InputAudioRawFrame) for f in frames)
         assert all(f.sample_rate == 16000 and f.num_channels == 1 for f in frames)
@@ -390,19 +437,18 @@ class TestSerializerAudio:
         await _setup(ser, 8000)
         msg = json.loads(_media(b"\x7f" * 160))
         msg["media"]["track"] = "outbound"
-        assert await ser.deserialize(json.dumps(msg)) is None
-        assert isinstance(
-            await ser.deserialize(_media(b"\x7f" * 160)), InputAudioRawFrame
-        )
+        assert await _des(ser, json.dumps(msg)) is None
+        assert isinstance(await _des(ser, _media(b"\x7f" * 160)), InputAudioRawFrame)
 
     async def test_pcm_out_is_mulaw_play_audio(self):
         ser = UnpodFrameSerializer("stream-1", "call-1", hangup=_Hangups())
         await _setup(ser, 8000)
         msg = json.loads(
-            await ser.serialize(
+            await _ser(
+                ser,
                 OutputAudioRawFrame(
                     audio=b"\x00\x00" * 160, sample_rate=8000, num_channels=1
-                )
+                ),
             )
         )
         assert msg["event"] == "playAudio" and msg["streamId"] == "stream-1"
@@ -417,14 +463,15 @@ class TestSerializerAudio:
         fmt = MediaFormat(encoding=ALAW, sampleRate=8000)
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups(), media_format=fmt)
         await _setup(ser, 8000)
-        frame = await ser.deserialize(_media(b"\xd5" * 160))  # A-law silence
+        frame = await _des(ser, _media(b"\xd5" * 160))  # A-law silence
         assert isinstance(frame, InputAudioRawFrame) and frame.sample_rate == 8000
         assert max(abs(v) for v in memoryview(frame.audio).cast("h")) <= 8
         msg = json.loads(
-            await ser.serialize(
+            await _ser(
+                ser,
                 OutputAudioRawFrame(
                     audio=b"\x00\x00" * 160, sample_rate=8000, num_channels=1
-                )
+                ),
             )
         )
         assert msg["media"]["contentType"] == ALAW
@@ -439,11 +486,11 @@ class TestSerializerAudio:
         )
         await _setup(ser, 16000)
         pcm = bytes(range(256)) * 2
-        frame = await ser.deserialize(_media(pcm))
+        frame = await _des(ser, _media(pcm))
         assert frame.audio == pcm
         msg = json.loads(
-            await ser.serialize(
-                OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)
+            await _ser(
+                ser, OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)
             )
         )
         assert base64.b64decode(msg["media"]["payload"]) == pcm
@@ -452,23 +499,19 @@ class TestSerializerAudio:
     async def test_bad_media_is_dropped(self):
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
         await _setup(ser)
+        assert await _des(ser, json.dumps({"event": "media", "media": {}})) is None
         assert (
-            await ser.deserialize(json.dumps({"event": "media", "media": {}})) is None
-        )
-        assert (
-            await ser.deserialize(
-                json.dumps({"event": "media", "media": {"payload": "!!"}})
-            )
+            await _des(ser, json.dumps({"event": "media", "media": {"payload": "!!"}}))
             is None
         )
-        assert await ser.deserialize("not json") is None
-        assert await ser.deserialize(json.dumps({"event": "stop"})) is None
+        assert await _des(ser, "not json") is None
+        assert await _des(ser, json.dumps({"event": "stop"})) is None
 
 
 class TestSerializerControl:
     async def test_interruption_is_clear_audio(self):
         ser = UnpodFrameSerializer("stream-1", "c", hangup=_Hangups())
-        assert json.loads(await ser.serialize(InterruptionFrame())) == {
+        assert json.loads(await _ser(ser, InterruptionFrame())) == {
             "event": "clearAudio",
             "streamId": "stream-1",
         }
@@ -476,38 +519,38 @@ class TestSerializerControl:
     async def test_interruption_and_rate_change_reset_output_resampler(self):
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
         await _setup(ser, 16000)
-        await ser.serialize(
+        await _ser(
+            ser,
             OutputAudioRawFrame(
                 audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1
-            )
+            ),
         )
         first = ser._out_resampler
-        await ser.serialize(InterruptionFrame())
+        await _ser(ser, InterruptionFrame())
         assert ser._out_resampler is not first
         second = ser._out_resampler
-        await ser.serialize(
+        await _ser(
+            ser,
             OutputAudioRawFrame(
                 audio=b"\x01\x00" * 480, sample_rate=24000, num_channels=1
-            )
+            ),
         )
         assert ser._out_resampler is not second
 
     async def test_dtmf(self):
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
-        frame = await ser.deserialize(
-            json.dumps({"event": "dtmf", "dtmf": {"digit": "5"}})
-        )
+        frame = await _des(ser, json.dumps({"event": "dtmf", "dtmf": {"digit": "5"}}))
         assert isinstance(frame, InputDTMFFrame) and frame.button.value == "5"
         assert (
-            await ser.deserialize(json.dumps({"event": "dtmf", "dtmf": {"digit": "Z"}}))
+            await _des(ser, json.dumps({"event": "dtmf", "dtmf": {"digit": "Z"}}))
             is None
         )
 
     async def test_end_hangs_up_once(self):
         hangups = _Hangups()
         ser = UnpodFrameSerializer("s", "call-7", hangup=hangups)
-        assert await ser.serialize(EndFrame()) is None
-        assert await ser.serialize(CancelFrame()) is None
+        assert await _ser(ser, EndFrame()) is None
+        assert await _ser(ser, CancelFrame()) is None
         assert hangups.calls == ["call-7"]
 
     async def test_end_waits_for_queued_audio_then_hangs_up(self, monkeypatch):
@@ -524,12 +567,13 @@ class TestSerializerControl:
         ser = UnpodFrameSerializer("s", "c", hangup=hangups)
         await _setup(ser, 8000)
         for _ in range(20):  # 20 x 20 ms
-            await ser.serialize(
+            await _ser(
+                ser,
                 OutputAudioRawFrame(
                     audio=b"\x00\x00" * 160, sample_rate=8000, num_channels=1
-                )
+                ),
             )
-        await ser.serialize(EndFrame())
+        await _ser(ser, EndFrame())
         assert hangups.calls == ["c"]
         assert len(slept) == 1 and 0.3 < slept[0] <= 0.4
 
@@ -547,14 +591,14 @@ class TestSerializerControl:
         frame = OutputAudioRawFrame(
             audio=b"\x00\x00" * 8000, sample_rate=8000, num_channels=1
         )
-        await ser.serialize(frame)
-        await ser.serialize(CancelFrame())
+        await _ser(ser, frame)
+        await _ser(ser, CancelFrame())
         assert slept == []
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
         await _setup(ser, 8000)
-        await ser.serialize(frame)
-        await ser.serialize(InterruptionFrame())  # clearAudio empties the queue
-        await ser.serialize(EndFrame())
+        await _ser(ser, frame)
+        await _ser(ser, InterruptionFrame())  # clearAudio empties the queue
+        await _ser(ser, EndFrame())
         assert slept == []
 
     async def test_no_hangup_when_disabled(self):
@@ -565,7 +609,7 @@ class TestSerializerControl:
             hangup=hangups,
             params=UnpodFrameSerializer.InputParams(auto_hang_up=False),
         )
-        await ser.serialize(EndFrame())
+        await _ser(ser, EndFrame())
         assert hangups.calls == []
 
     async def test_hangup_failure_does_not_raise(self):
@@ -574,7 +618,7 @@ class TestSerializerControl:
 
         for exc in (Gone(), RuntimeError("boom")):
             ser = UnpodFrameSerializer("s", "c", hangup=_Hangups(exc))
-            assert await ser.serialize(CancelFrame()) is None
+            assert await _ser(ser, CancelFrame()) is None
 
     async def test_client_hangup_uses_call_api(self):
         seen = []
@@ -588,7 +632,7 @@ class TestSerializerControl:
                 calls = Calls()
 
         ser = UnpodFrameSerializer("s", "call-3", client=Client())
-        await ser.serialize(EndFrame())
+        await _ser(ser, EndFrame())
         assert seen == ["call-3"]
 
     async def test_output_dtmf_becomes_send_dtmf(self):
@@ -596,7 +640,7 @@ class TestSerializerControl:
         from pipecat.frames.frames import OutputDTMFUrgentFrame
 
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
-        out = await ser.serialize(OutputDTMFUrgentFrame(button=KeypadEntry.POUND))
+        out = await _ser(ser, OutputDTMFUrgentFrame(button=KeypadEntry.POUND))
         assert json.loads(out) == {"event": "sendDTMF", "streamId": "s", "dtmf": "#"}
 
     async def test_played_and_cleared_surface_as_transport_messages(self):
@@ -609,20 +653,21 @@ class TestSerializerControl:
             "streamId": "s",
             "name": "a",
         }
-        frame = await ser.deserialize(json.dumps(played))
+        frame = await _des(ser, json.dumps(played))
         assert isinstance(frame, InputTransportMessageFrame) and frame.message == played
         cleared = {"event": "clearedAudio", "sequenceNumber": 10, "streamId": "s"}
-        frame = await ser.deserialize(json.dumps(cleared))
+        frame = await _des(ser, json.dumps(cleared))
         assert isinstance(frame, InputTransportMessageFrame)
 
     async def test_transport_messages(self):
         ser = UnpodFrameSerializer("s", "c", hangup=_Hangups())
-        out = await ser.serialize(
-            OutputTransportMessageFrame(message={"event": "checkpoint", "name": "a"})
+        out = await _ser(
+            ser,
+            OutputTransportMessageFrame(message={"event": "checkpoint", "name": "a"}),
         )
         assert json.loads(out) == {"event": "checkpoint", "name": "a"}
         rtvi = OutputTransportMessageFrame(message={"label": "rtvi-ai", "type": "x"})
-        assert await ser.serialize(rtvi) is None
+        assert await _ser(ser, rtvi) is None
 
 
 # ── G.711 ───────────────────────────────────────────────────────────────────

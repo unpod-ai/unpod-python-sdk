@@ -8,6 +8,25 @@ While the SDK is pre-1.0, breaking changes ship in a **minor** bump.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+Runner and bridge protocol additions for sandboxed brains. Nothing existing changes on the wire: every new field is optional, and old peers still parse.
+
+### Added
+- `AgentRunner(service_key=...)`: log in with a service key, sent as `Authorization: Bearer <key>` with no `Org-Handle`. It is the alternative to `platform_token` + `org_handle`; when it is given, `UNPOD_PLATFORM_TOKEN` and `UNPOD_ORG_HANDLE` are ignored. Passing both `service_key` and `platform_token` raises `ValueError`.
+- `AgentRunner(on_assign=...)`: an async function called with each accepted `JobAssign`, after `job.ack` is sent and before the bridge is dialed. Its return value reaches the entrypoint as the new `CallContext.assign_state` (default `None`), never in `CallContext.data`. If it raises, the job fails: the runner sends `job.completed` with `final_state="failed"` and does not dial. It runs in the job's task, so `job.cancel` cancels it. `dial_bridge(..., assign_state=)` and `handle_bridge_connection(..., assign_state=)` carry it.
+- `HelloEvent.capabilities: list[str]` (default empty), set with `AgentRunner(hello_capabilities=[...])` (or `dial_bridge` / `handle_bridge_connection(..., capabilities=)`), so a brain can announce optional features such as `guard_recovery` and `take_back`.
+- Per-job hello capabilities: if the `on_assign` result carries `capabilities` (a dict key `"capabilities"`, or else a `capabilities` attribute) that is a list of strings, that job's hello announces that list instead of `hello_capabilities`. An empty list announces none. A missing or invalid value falls back to `hello_capabilities`. This lets one pool serve brains with different features.
+- New bridge messages: `take_back` (worker to brain, `TakeBackEvent` with `spoken`, `note`, `turn_id`), surfaced as the session hook `take_back`; `tool_log` (brain to worker, `ToolLogVerb`), sent with `session.send_tool_log(entries)` once after the hello; `job.result` (brain to a job bridge, `JobResultVerb`), sent with `session.send_job_result(payload)`. The hello advertises them in `supported_events` / `supported_verbs`.
+- `guard.blocked` (worker to brain, `GuardBlockedEvent` with `turn_id`, `spoken`, `claims`, `mismatch`, `answered`, `recover`), sent to a brain that announces `guard_recovery`. The session fires the `guard_blocked` hook with the event, where the entrypoint repairs its history (for example `correct_last_reply(event.spoken, note)`). When `recover` is true, the session runs one extra round through the dialog adapter's optional `recover()` (an async iterator of text, like `stream`) and sends its reply as `agent.text.delta` / `agent.text.end` with that `turn_id`. An adapter without `recover()` gets `skip_recovery()` called if it has one, and the round ends with `agent.text.end` so the worker releases its turn gate.
+- `AgentTextDeltaEvent` / `AgentTextEndEvent` gain `turn_id: int = 0` (0 means the worker's current turn, as before).
+
+### Changed
+- The missing-credential errors and the log line for a refused credential (close 4001 / 1008) now name both login forms.
+
+### Fixed
+- `UnpodFrameSerializer` follows Pipecat 1.19's serializer contract: on Pipecat 1.19+ `serialize()` / `deserialize()` return a list (empty when there is nothing), so Pipecat no longer warns that single values are deprecated (they go away in 2.0). On older Pipecat 1.x they still return one value or `None`, which is what those transports expect.
+
 ## [0.7.3.post1] - 2026-12-10
 
 Docs only, no code change: the README's What's New (the PyPI project page) now covers 0.7.3 instead of 0.7.0, and the 0.7.3 changelog groups the rooms scenarios in one place.
